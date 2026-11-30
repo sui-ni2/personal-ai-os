@@ -17,6 +17,7 @@ from .gateway import MCPInvocationError
 
 
 PROTOCOL_VERSION = "2026-07-28"
+DNS_RESOLUTION_TIMEOUT_SECONDS = 5.0
 
 
 def mcp_request(method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -50,7 +51,9 @@ class ExternalMCPTransport(Protocol):
     async def request(self, payload: dict[str, Any]) -> dict[str, Any]: ...
 
 
-async def _resolve_endpoint(endpoint: str) -> tuple[Any, str, int, ipaddress.IPv4Address | ipaddress.IPv6Address]:
+async def _resolve_endpoint(
+    endpoint: str, timeout_seconds: float = DNS_RESOLUTION_TIMEOUT_SECONDS
+) -> tuple[Any, str, int, ipaddress.IPv4Address | ipaddress.IPv6Address]:
     try:
         parsed = urlsplit(endpoint)
         hostname = parsed.hostname
@@ -64,12 +67,17 @@ async def _resolve_endpoint(endpoint: str) -> tuple[Any, str, int, ipaddress.IPv
         literal = ipaddress.ip_address(hostname)
     except ValueError:
         try:
-            records = await asyncio.to_thread(
-                socket.getaddrinfo,
-                hostname,
-                port,
-                type=socket.SOCK_STREAM,
+            records = await asyncio.wait_for(
+                asyncio.to_thread(
+                    socket.getaddrinfo,
+                    hostname,
+                    port,
+                    type=socket.SOCK_STREAM,
+                ),
+                timeout=min(timeout_seconds, DNS_RESOLUTION_TIMEOUT_SECONDS),
             )
+        except TimeoutError as exc:
+            raise MCPInvocationError("HTTP MCP connector DNS resolution timed out") from exc
         except OSError as exc:
             raise MCPInvocationError("HTTP MCP connector hostname could not be resolved") from exc
         addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
@@ -116,7 +124,9 @@ class HTTPMCPTransport:
         self.timeout_seconds = timeout_seconds
 
     async def request(self, payload: dict[str, Any]) -> dict[str, Any]:
-        parsed, hostname, port, pinned_address = await _resolve_endpoint(self.endpoint)
+        parsed, hostname, port, pinned_address = await _resolve_endpoint(
+            self.endpoint, self.timeout_seconds
+        )
         pinned_host = (
             f"[{pinned_address.compressed}]"
             if pinned_address.version == 6

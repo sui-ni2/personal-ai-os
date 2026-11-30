@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import socket
+import time
 
 import httpx
 import pytest
@@ -122,3 +123,14 @@ async def test_http_transport_pins_dns_and_preserves_host_and_tls_sni(monkeypatc
     assert request.headers["host"] == "mcp.example:443"
     assert request.extensions["sni_hostname"] == b"mcp.example"
     assert captured["client_options"]["trust_env"] is False
+
+
+@pytest.mark.asyncio
+async def test_hostname_resolution_has_a_bounded_timeout(monkeypatch) -> None:
+    def slow_lookup(host, port, **kwargs):
+        time.sleep(0.15)
+        return _dns_record("1.1.1.1", port)
+
+    monkeypatch.setattr(socket, "getaddrinfo", slow_lookup)
+    with pytest.raises(MCPInvocationError, match="DNS resolution timed out"):
+        await _resolve_endpoint("https://mcp.example/mcp", timeout_seconds=0.01)
