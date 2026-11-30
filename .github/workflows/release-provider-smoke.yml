@@ -20,6 +20,8 @@ jobs:
       PERSONAL_AI_OS_OLLAMA_MODELS: smollm2:135m-instruct-q2_K
       PERSONAL_AI_OS_OLLAMA_ENDPOINT: http://127.0.0.1:11434/v1/chat/completions
       PERSONAL_AI_OS_OLLAMA_MAX_OUTPUT_TOKENS: "16"
+      PERSONAL_AI_OS_OLLAMA_VERSION: "0.32.5"
+      PERSONAL_AI_OS_OLLAMA_LINUX_AMD64_SHA256: "f7d6bdbcf71b83aa8670c4e7dc4b6936c0952fcf8b114eaf6a11cbadb9684214"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -48,11 +50,19 @@ jobs:
             echo "No remote provider secret configured; using isolated local Ollama inference."
           fi
 
-      - name: Install pinned Ollama for local release verification
+      - name: Download and verify pinned Ollama release
         if: steps.provider.outputs.provider == 'ollama'
         shell: bash
         run: |
-          curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION=0.32.5 sh
+          archive="$RUNNER_TEMP/ollama-linux-amd64.tar.zst"
+          curl --fail --silent --show-error --location \
+            --output "$archive" \
+            "https://github.com/ollama/ollama/releases/download/v${PERSONAL_AI_OS_OLLAMA_VERSION}/ollama-linux-amd64.tar.zst"
+          printf '%s  %s\n' "$PERSONAL_AI_OS_OLLAMA_LINUX_AMD64_SHA256" "$archive" > "$RUNNER_TEMP/ollama.sha256"
+          sha256sum --check --strict "$RUNNER_TEMP/ollama.sha256"
+          sudo apt-get update
+          sudo apt-get install --yes zstd
+          sudo tar --zstd -xf "$archive" -C /usr/local
           ollama --version
 
       - name: Start Ollama and pull CI model

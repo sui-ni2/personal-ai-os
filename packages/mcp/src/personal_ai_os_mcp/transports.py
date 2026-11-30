@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import os
+import socket
 import subprocess
 from typing import Any, Protocol
+from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 import httpx
@@ -14,6 +17,7 @@ from .gateway import MCPInvocationError
 
 
 PROTOCOL_VERSION = "2026-07-28"
+DNS_RESOLUTION_TIMEOUT_SECONDS = 5.0
 
 
 def mcp_request(method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -47,27 +51,119 @@ class ExternalMCPTransport(Protocol):
     async def request(self, payload: dict[str, Any]) -> dict[str, Any]: ...
 
 
+async def _resolve_endpoint(
+    endpoint: str, timeout_seconds: float = DNS_RESOLUTION_TIMEOUT_SECONDS
+) -> tuple[Any, str, int, ipaddress.IPv4Address | ipaddress.IPv6Address]:
+    try:
+        parsed = urlsplit(endpoint)
+        hostname = parsed.hostname
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+    except ValueError as exc:
+        raise MCPInvocationError("HTTP MCP connector endpoint is invalid") from exc
+    if not hostname or "%" in hostname:
+        raise MCPInvocationError("HTTP MCP connector hostname is invalid")
+
+    try:
+        literal = ipaddress.ip_address(hostname)
+    except ValueError:
+        try:
+            records = await asyncio.wait_for(
+                asyncio.to_thread(
+                    socket.getaddrinfo,
+                    hostname,
+                    port,
+                    type=socket.SOCK_STREAM,
+                ),
+                timeout=min(timeout_seconds, DNS_RESOLUTION_TIMEOUT_SECONDS),
+            )
+        except TimeoutError as exc:
+            raise MCPInvocationError("HTTP MCP connector DNS resolution timed out") from exc
+        except OSError as exc:
+            raise MCPInvocationError("HTTP MCP connector hostname could not be resolved") from exc
+        addresses: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+        for record in records:
+            try:
+                address = ipaddress.ip_address(record[4][0])
+            except ValueError:
+                continue
+            if address not in addresses:
+                addresses.append(address)
+        if not addresses:
+            raise MCPInvocationError("HTTP MCP connector hostname returned no usable addresses")
+        # A hostname must resolve only to public addresses. Reject mixed public/private
+        # answers rather than selecting the public answer and leaving a rebinding path.
+        if any(
+            not address.is_global
+            or address.is_link_local
+            or address.is_multicast
+            or address.is_unspecified
+            or address.is_reserved
+            for address in addresses
+        ):
+            raise MCPInvocationError("HTTP MCP connector hostname resolved to a non-public address")
+        pinned_address = addresses[0]
+    else:
+        if (
+            literal.is_link_local
+            or literal.is_multicast
+            or literal.is_unspecified
+            or literal.is_reserved
+            or (not literal.is_global and not (literal.is_loopback or literal.is_private))
+        ):
+            raise MCPInvocationError("HTTP MCP connector uses a prohibited IP address")
+        # Non-public IP literals are usable only because ConnectorRegistry requires an
+        # exact host:port allowlist entry before a transport can be created.
+        pinned_address = literal
+
+    return parsed, hostname.encode("idna").decode("ascii"), port, pinned_address
+
+
 class HTTPMCPTransport:
     def __init__(self, endpoint: str, timeout_seconds: float) -> None:
         self.endpoint = endpoint
         self.timeout_seconds = timeout_seconds
 
     async def request(self, payload: dict[str, Any]) -> dict[str, Any]:
-        method = str(payload.get("method") or "")
+        parsed, hostname, port, pinned_address = await _resolve_endpoint(
+            self.endpoint, self.timeout_seconds
+        )
+        pinned_host = (
+            f"[{pinned_address.compressed}]"
+            if pinned_address.version == 6
+            else pinned_address.compressed
+        )
+        pinned_url = urlunsplit(
+            (
+                parsed.scheme,
+                f"{pinned_host}:{port}",
+                parsed.path or "/",
+                parsed.query,
+                "",
+            )
+        )
         headers = {
             "MCP-Protocol-Version": PROTOCOL_VERSION,
-            "Mcp-Method": method,
+            "Mcp-Method": str(payload.get("method") or ""),
             "Content-Type": "application/json",
+            # Keep the original authority while connecting to the DNS-pinned address.
+            "Host": parsed.netloc,
         }
         params = payload.get("params") or {}
-        if method == "tools/call" and isinstance(params.get("name"), str):
+        if payload.get("method") == "tools/call" and isinstance(params.get("name"), str):
             headers["Mcp-Name"] = params["name"]
+
         try:
+            transport = httpx.AsyncHTTPTransport(trust_env=False, retries=0)
             async with httpx.AsyncClient(
+                transport=transport,
                 timeout=httpx.Timeout(self.timeout_seconds),
                 follow_redirects=False,
+                trust_env=False,
             ) as client:
-                response = await client.post(self.endpoint, json=payload, headers=headers)
+                request = client.build_request("POST", pinned_url, json=payload, headers=headers)
+                if parsed.scheme == "https":
+                    request.extensions["sni_hostname"] = hostname.encode("ascii")
+                response = await client.send(request)
                 response.raise_for_status()
                 body = response.json()
         except httpx.TimeoutException as exc:

@@ -98,6 +98,11 @@ class E2EExternalToolServer:
         host, port = self._server.server_address
         return f"http://{host}:{port}/mcp"
 
+    @property
+    def allowed_target(self) -> str:
+        host, port = self._server.server_address
+        return f"{host}:{port}"
+
     def start(self) -> None:
         self._thread.start()
 
@@ -112,6 +117,8 @@ def main() -> None:
     parser.add_argument("--data-dir", type=Path, required=True)
     parser.add_argument("--port", type=int, default=8000)
     args = parser.parse_args()
+    tool_server = E2EExternalToolServer()
+    tool_server.start()
     settings = Settings(
         data_dir=args.data_dir.resolve(),
         cors_origins=("http://127.0.0.1:3000",),
@@ -119,9 +126,8 @@ def main() -> None:
         anthropic_models=("anthropic-e2e",),
         default_provider="openai",
         default_model="openai-e2e",
+        mcp_http_allowed_targets=(tool_server.allowed_target,),
     )
-    tool_server = E2EExternalToolServer()
-    tool_server.start()
     runtime = create_runtime(settings)
     runtime.database.migrate()
     runtime.providers = ProviderRegistry([

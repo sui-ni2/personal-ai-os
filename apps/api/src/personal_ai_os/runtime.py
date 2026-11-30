@@ -73,7 +73,9 @@ def create_runtime(settings: Settings) -> Runtime:
         actor_id=settings.actor_id,
         deployment_mode=settings.deployment_mode.value,
     )
-    connector_registry = ConnectorRegistry(settings.mcp_stdio_commands)
+    connector_registry = ConnectorRegistry(
+        settings.mcp_stdio_commands, settings.mcp_http_allowed_targets
+    )
     p5_project = projects.get("p5")
     if not isinstance(p5_project, P5Project):
         raise RuntimeError("P5 project registry entry is invalid")

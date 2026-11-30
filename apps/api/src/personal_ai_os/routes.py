@@ -15,6 +15,7 @@ from personal_ai_os_core import Capability, Message, MessageRole, ProjectMetadat
 from personal_ai_os_projects import UserProject
 from personal_ai_os_providers import ProviderError, ProviderRateLimited
 
+from .auth import require_browser_confirmation
 from .chat import conversation_title, stream_chat
 from .governance import GovernanceService
 from .runtime import Runtime
@@ -340,6 +341,7 @@ def export_core_data(request: Request) -> dict[str, object]:
 @router.post("/data/core-erase")
 def erase_core_data(payload: CoreDataEraseRequest, request: Request) -> dict[str, object]:
     runtime = runtime_from(request)
+    require_browser_confirmation(request, runtime.settings)
     user_project_ids = [item.id for item in runtime.database.list_user_projects()]
     deleted = runtime.database.erase_core_tenant_data()
     for project_id in user_project_ids:

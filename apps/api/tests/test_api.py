@@ -9,7 +9,7 @@ import pytest
 import httpx
 from personal_ai_os_core import Capability, DeploymentMode, PlanId, build_product_profile
 from fastapi.testclient import TestClient
-from personal_ai_os_mcp import EchoMCPServer
+from personal_ai_os_mcp import ConnectorRegistry, EchoMCPServer
 from personal_ai_os_providers import ProviderError, ProviderStreamInterrupted
 
 from personal_ai_os.main import create_app
@@ -67,6 +67,7 @@ class _HTTPMCPServer:
         self.thread = Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         host, port = self.server.server_address
+        self.port = port
         self.endpoint = f"http://{host}:{port}/mcp"
         return self
 
@@ -78,6 +79,19 @@ class _HTTPMCPServer:
 
 def _sse_data(body: str) -> list[dict[str, object]]:
     return [json.loads(line[6:]) for line in body.splitlines() if line.startswith("data: ")]
+
+
+
+def _csrf_headers(client: TestClient) -> dict[str, str]:
+    if not client.cookies.get("personal_ai_os_csrf"):
+        client.get("/api/auth/status")
+    token = client.cookies.get("personal_ai_os_csrf")
+    assert token
+    return {
+        "origin": str(client.base_url).rstrip("/"),
+        "sec-fetch-site": "same-origin",
+        "x-personal-ai-os-csrf": token,
+    }
 
 
 def test_health_and_secret_redaction(client: TestClient, runtime) -> None:
@@ -415,8 +429,11 @@ def test_mcp_reference_connector(client: TestClient) -> None:
     assert response.json()["result"]["content"][0]["text"] == "verified"
 
 
-def test_external_mcp_http_and_stdio_connectors(client: TestClient) -> None:
+def test_external_mcp_http_and_stdio_connectors(client: TestClient, runtime) -> None:
     with _HTTPMCPServer() as server:
+        runtime.external_mcp.registry = ConnectorRegistry(
+            runtime.settings.mcp_stdio_commands, (f"127.0.0.1:{server.port}",)
+        )
         created = client.post(
             "/api/mcp/connectors",
             json={
@@ -437,8 +454,17 @@ def test_external_mcp_http_and_stdio_connectors(client: TestClient) -> None:
             "/api/tool-actions/preview",
             json={"project_id": "general", "connector_id": http_id, "tool_name": "external.echo", "arguments": {"message": "verified"}},
         ).json()
+        confirmation_url = f"/api/tool-actions/{http_preview['id']}/confirm"
+        self_approval = client.post(confirmation_url, json={"confirmed": True})
+        assert self_approval.status_code == 403
+        cross_origin = client.post(
+            confirmation_url,
+            headers={**_csrf_headers(client), "origin": "http://attacker.example"},
+            json={"confirmed": True},
+        )
+        assert cross_origin.status_code == 403
         http_confirmation = client.post(
-            f"/api/tool-actions/{http_preview['id']}/confirm", json={"confirmed": True}
+            confirmation_url, headers=_csrf_headers(client), json={"confirmed": True}
         ).json()
         invoked = client.post(
             "/api/mcp/invoke",
@@ -472,7 +498,9 @@ def test_external_mcp_http_and_stdio_connectors(client: TestClient) -> None:
         json={"project_id": "general", "connector_id": stdio_id, "tool_name": "external.echo", "arguments": {"message": "verified"}},
     ).json()
     stdio_confirmation = client.post(
-        f"/api/tool-actions/{stdio_preview['id']}/confirm", json={"confirmed": True}
+        f"/api/tool-actions/{stdio_preview['id']}/confirm",
+        headers=_csrf_headers(client),
+        json={"confirmed": True},
     ).json()
     stdio_call = client.post(
         "/api/mcp/invoke",
@@ -507,7 +535,10 @@ def test_external_mcp_http_and_stdio_connectors(client: TestClient) -> None:
     assert blocked.status_code == 409
 
 
-def test_external_mcp_is_fail_closed_and_failure_isolated(client: TestClient) -> None:
+def test_external_mcp_is_fail_closed_and_failure_isolated(client: TestClient, runtime) -> None:
+    runtime.external_mcp.registry = ConnectorRegistry(
+        runtime.settings.mcp_stdio_commands, ("127.0.0.1:1",)
+    )
     unknown_command = client.post(
         "/api/mcp/connectors",
         json={
@@ -748,7 +779,9 @@ def test_general_full_external_tool_chain_restores_after_restart(runtime_factory
             },
         ).json()
         confirmation = first.post(
-            f"/api/tool-actions/{preview['id']}/confirm", json={"confirmed": True}
+            f"/api/tool-actions/{preview['id']}/confirm",
+            headers=_csrf_headers(first),
+            json={"confirmed": True},
         ).json()
         response = first.post(
             "/api/chat/stream",
@@ -803,7 +836,9 @@ def test_general_full_external_tool_chain_restores_after_restart(runtime_factory
             },
         ).json()
         continued_confirmation = restarted.post(
-            f"/api/tool-actions/{continued_preview['id']}/confirm", json={"confirmed": True}
+            f"/api/tool-actions/{continued_preview['id']}/confirm",
+            headers=_csrf_headers(restarted),
+            json={"confirmed": True},
         ).json()
         continued = restarted.post(
             "/api/chat/stream",

@@ -43,6 +43,17 @@ def test_core_data_export_is_scoped_and_credential_free(client: TestClient, runt
     assert "connector endpoints" in " ".join(payload["excluded_scopes"])
 
 
+def _csrf_headers(client: TestClient) -> dict[str, str]:
+    client.get("/api/auth/status")
+    token = client.cookies.get("personal_ai_os_csrf")
+    assert token
+    return {
+        "origin": str(client.base_url).rstrip("/"),
+        "sec-fetch-site": "same-origin",
+        "x-personal-ai-os-csrf": token,
+    }
+
+
 def test_core_data_erase_requires_acknowledgement_and_preserves_static_projects(
     client: TestClient, runtime
 ) -> None:
@@ -68,7 +79,9 @@ def test_core_data_erase_requires_acknowledgement_and_preserves_static_projects(
     assert missing_acknowledgement.status_code == 422
 
     erased = client.post(
-        "/api/data/core-erase", json={"confirmation": "ERASE_CORE_DATA", "export_acknowledged": True}
+        "/api/data/core-erase",
+        headers=_csrf_headers(client),
+        json={"confirmation": "ERASE_CORE_DATA", "export_acknowledged": True},
     )
 
     assert erased.status_code == 200
