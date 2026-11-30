@@ -17,7 +17,7 @@ function requestHeaders(method: string, supplied?: HeadersInit): Headers {
   if (!["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()) && typeof document !== "undefined") {
     const prefix = csrfCookieName + "=";
     const cookie = document.cookie.split(";").map((item) => item.trim()).find((item) => item.startsWith(prefix));
-    if (cookie) headers.set("X-Personal-AI-OS-CSRF", decodeURIComponent(cookie.slice(prefix.length)));
+    if (cookie) headers.set("X-Personal-AI-OS-CSRF", cookie.slice(prefix.length));
   }
   return headers;
 }
