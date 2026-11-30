@@ -58,14 +58,15 @@ def test_core_erase_requires_server_issued_csrf_and_trusted_origin(client: TestC
 
 
 def test_csrf_status_never_reflects_a_caller_supplied_cookie(client: TestClient) -> None:
-    client.cookies.set("personal_ai_os_csrf", "attacker-controlled-token-value-123456")
+    supplied = "attacker-controlled-cookie-value-123456"
+    client.cookies.set("personal_ai_os_csrf", supplied)
     response = client.get("/api/auth/status")
-    issued = client.cookies.get("personal_ai_os_csrf")
+    set_cookie = response.headers["set-cookie"]
+    issued = set_cookie.split("personal_ai_os_csrf=", 1)[1].split(";", 1)[0]
     assert response.status_code == 200
     assert issued
-    assert issued != "attacker-controlled-token-value-123456"
-    assert "samesite=strict" in response.headers["set-cookie"].lower()
-
+    assert issued != supplied
+    assert "samesite=strict" in set_cookie.lower()
 
 def test_untrusted_forwarded_proto_cannot_set_secure_cookie(runtime) -> None:
     runtime.settings = replace(
