@@ -16,7 +16,7 @@ GET /api/auth/status issues a random, host-only, SameSite=Strict CSRF cookie. Th
 
 This prevents an unrelated website from silently approving an external action or erasing core data through the browser. It is a browser-origin/CSRF boundary, not a substitute for protecting the machine or browser against same-origin code execution.
 
-The session cookie's Secure flag follows the ASGI request scheme only. Do not trust a caller-supplied X-Forwarded-Proto. If TLS terminates at a reverse proxy, configure the ASGI server to trust forwarded headers only from that proxy's exact address, for example with Uvicorn's --proxy-headers --forwarded-allow-ips=<proxy-ip>. Never trust forwarded headers from * on an exposed listener.
+The session cookie's Secure flag follows the ASGI request scheme only. Do not trust a caller-supplied X-Forwarded-Proto. The Docker image enables Uvicorn proxy-header support without a wildcard trust list; Uvicorn defaults to trusting only 127.0.0.1 unless `FORWARDED_ALLOW_IPS` is set. In Compose, set `FORWARDED_ALLOW_IPS` to the exact reverse-proxy source IP(s), or a narrow static CIDR, as observed from inside the container. The Compose default is 127.0.0.1 and may need changing when a host-side or separate-container proxy connects through Docker networking. Never use `*` on an exposed listener. `PERSONAL_AI_OS_ALLOWED_HOSTS` and `PERSONAL_AI_OS_MCP_HTTP_ALLOWED_TARGETS` are passed through by Compose; configure the public hostname and only the exact connector destinations required.
 
 ## HTTP MCP connector egress
 

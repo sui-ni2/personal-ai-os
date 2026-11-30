@@ -60,8 +60,7 @@ def test_core_erase_requires_server_issued_csrf_and_trusted_origin(client: TestC
 def test_csrf_status_never_reflects_a_caller_supplied_cookie(client: TestClient) -> None:
     client.cookies.set("personal_ai_os_csrf", "attacker-controlled-token-value-123456")
     response = client.get("/api/auth/status")
-    set_cookie = response.headers["set-cookie"]
-    issued = set_cookie.split("personal_ai_os_csrf=", 1)[1].split(";", 1)[0]
+    issued = client.cookies.get("personal_ai_os_csrf")
     assert response.status_code == 200
     assert issued
     assert issued != "attacker-controlled-token-value-123456"
@@ -114,3 +113,18 @@ def test_allowed_hosts_configuration_rejects_wildcards(monkeypatch, tmp_path) ->
     monkeypatch.setenv("PERSONAL_AI_OS_ALLOWED_HOSTS", "*")
     with pytest.raises(RuntimeError, match="exact host names"):
         Settings.from_env()
+
+
+def test_docker_deployment_does_not_trust_all_forwarded_headers() -> None:
+    root = Path(__file__).resolve().parents[3]
+    dockerfile = (root / "Dockerfile").read_text(encoding="utf-8")
+    compose = (root / "compose.yaml").read_text(encoding="utf-8")
+    env_example = (root / ".env.example").read_text(encoding="utf-8")
+
+    assert "--forwarded-allow-ips=*" not in dockerfile
+    assert '"--proxy-headers"' in dockerfile
+    assert 'FORWARDED_ALLOW_IPS: "' + '{' + 'FORWARDED_ALLOW_IPS:-127.0.0.1}"' in compose
+    assert 'PERSONAL_AI_OS_ALLOWED_HOSTS: "' + '{' + 'PERSONAL_AI_OS_ALLOWED_HOSTS:-localhost,127.0.0.1}"' in compose
+    assert 'PERSONAL_AI_OS_MCP_HTTP_ALLOWED_TARGETS: "' + '{' + 'PERSONAL_AI_OS_MCP_HTTP_ALLOWED_TARGETS:-}"' in compose
+    assert "FORWARDED_ALLOW_IPS=127.0.0.1" in env_example
+    assert "PERSONAL_AI_OS_ALLOWED_HOSTS=localhost,127.0.0.1" in env_example
