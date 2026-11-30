@@ -117,7 +117,7 @@ async def test_http_transport_pins_dns_and_preserves_host_and_tls_sni(monkeypatc
     )
 
     request = captured["sent_request"]
-    assert result["tools"] == []
+    assert result["result"]["tools"] == []
     assert request.url.host == "1.1.1.1"
     assert request.headers["host"] == "mcp.example:443"
     assert request.extensions["sni_hostname"] == b"mcp.example"
