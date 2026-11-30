@@ -59,6 +59,15 @@ def _is_https(request: Request) -> bool:
     return request.url.scheme == "https"
 
 
+def _valid_csrf_token(token: str | None) -> bool:
+    return bool(
+        token
+        and 32 <= len(token) <= 128
+        and token.isascii()
+        and all(character.isalnum() or character in "-_" for character in token)
+    )
+
+
 def ensure_csrf_cookie(request: Request, response: Response) -> None:
     # Always mint a fresh server-generated token. Never reflect cookie input into Set-Cookie.
     token = secrets.token_urlsafe(32)
@@ -95,8 +104,8 @@ def require_browser_confirmation(request: Request, settings: Settings) -> None:
     cookie = request.cookies.get(CSRF_COOKIE_NAME)
     header = request.headers.get(CSRF_HEADER_NAME)
     if (
-        not cookie
-        or not header
+        not _valid_csrf_token(cookie)
+        or not _valid_csrf_token(header)
         or not hmac.compare_digest(cookie or "", header)
     ):
         raise HTTPException(status_code=403, detail="A valid browser confirmation token is required")
