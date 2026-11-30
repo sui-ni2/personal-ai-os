@@ -3,7 +3,9 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import secrets
 import time
+from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -15,6 +17,8 @@ from .config import Settings
 
 
 COOKIE_NAME = "personal_ai_os_session"
+CSRF_COOKIE_NAME = "personal_ai_os_csrf"
+CSRF_HEADER_NAME = "x-personal-ai-os-csrf"
 PUBLIC_API_PATHS = {"/api/auth/status", "/api/auth/login", "/api/auth/logout"}
 
 
@@ -51,7 +55,75 @@ def _valid(settings: Settings, token: str | None) -> bool:
 
 
 def _is_https(request: Request) -> bool:
-    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    # Only trust the ASGI scheme after the server has applied its trusted-proxy policy.
+    return request.url.scheme == "https"
+
+
+def _valid_csrf_token(token: str | None) -> bool:
+    return bool(
+        token
+        and 32 <= len(token) <= 128
+        and token.isascii()
+        and all(character.isalnum() or character in "-_" for character in token)
+    )
+
+
+def ensure_csrf_cookie(request: Request, response: Response) -> None:
+    token = request.cookies.get(CSRF_COOKIE_NAME)
+    if not _valid_csrf_token(token):
+        token = secrets.token_urlsafe(32)
+    response.set_cookie(
+        CSRF_COOKIE_NAME,
+        token,
+        max_age=24 * 60 * 60,
+        httponly=False,
+        secure=_is_https(request),
+        samesite="strict",
+        path="/",
+    )
+
+
+def _normalized_origin(value: str) -> str | None:
+    try:
+        parsed = urlsplit(value)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.netloc
+            or parsed.username
+            or parsed.password
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            return None
+    except ValueError:
+        return None
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+
+
+def require_browser_confirmation(request: Request, settings: Settings) -> None:
+    cookie = request.cookies.get(CSRF_COOKIE_NAME)
+    header = request.headers.get(CSRF_HEADER_NAME)
+    if (
+        not _valid_csrf_token(cookie)
+        or not header
+        or not hmac.compare_digest(cookie or "", header)
+    ):
+        raise HTTPException(status_code=403, detail="A valid browser confirmation token is required")
+
+    origin = _normalized_origin(request.headers.get("origin", ""))
+    request_origin = _normalized_origin(
+        f"{request.url.scheme}://{request.headers.get('host', '')}"
+    )
+    configured_origins = {
+        normalized
+        for item in settings.cors_origins
+        if (normalized := _normalized_origin(item)) is not None
+    }
+    if not origin or (origin != request_origin and origin not in configured_origins):
+        raise HTTPException(status_code=403, detail="The confirmation origin is not trusted")
+    if request.headers.get("sec-fetch-site", "").lower() == "cross-site":
+        raise HTTPException(status_code=403, detail="Cross-site confirmation requests are not allowed")
 
 
 @dataclass
@@ -98,7 +170,9 @@ def create_auth_router(settings: Settings) -> APIRouter:
     limiter = LoginLimiter()
 
     @router.get("/status")
-    def status(request: Request) -> dict[str, bool]:
+    def status(request: Request, response: Response) -> dict[str, bool]:
+        ensure_csrf_cookie(request, response)
+        response.headers["Cache-Control"] = "no-store"
         return {
             "required": settings.auth_required,
             "authenticated": _valid(settings, request.cookies.get(COOKIE_NAME)),
@@ -138,6 +212,13 @@ def create_auth_router(settings: Settings) -> APIRouter:
             httponly=True,
             secure=_is_https(request),
             samesite="lax",
+            path="/",
+        )
+        response.delete_cookie(
+            CSRF_COOKIE_NAME,
+            httponly=False,
+            secure=_is_https(request),
+            samesite="strict",
             path="/",
         )
         response.headers["Cache-Control"] = "no-store"

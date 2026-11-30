@@ -7,6 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 from personal_ai_os_core import Capability
 from personal_ai_os_projects import UserProject
 
@@ -61,6 +62,10 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
         allow_headers=["*"],
     )
     app.add_middleware(AccessProtectionMiddleware, settings=app_runtime.settings)
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=list(app_runtime.settings.allowed_hosts),
+    )
 
     @app.get("/health")
     def health() -> dict[str, str]:

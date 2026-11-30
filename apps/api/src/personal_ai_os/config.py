@@ -108,6 +108,8 @@ class Settings:
     realtime_api_key: str | None = field(default=None, repr=False)
     realtime_endpoint: str = DEFAULT_REALTIME_ENDPOINT
     mcp_stdio_commands: dict[str, tuple[str, ...]] = field(default_factory=dict, repr=False)
+    allowed_hosts: tuple[str, ...] = ("localhost", "127.0.0.1", "testserver")
+    mcp_http_allowed_targets: tuple[str, ...] = ()
     provider_timeout_seconds: float = 90
     provider_max_retries: int = 2
     provider_retry_base_seconds: float = 0.25
@@ -141,6 +143,13 @@ class Settings:
         if auth_required and (not session_secret or len(session_secret) < 32):
             raise RuntimeError(
                 "PERSONAL_AI_OS_SESSION_SECRET must contain at least 32 characters when access protection is enabled"
+            )
+        allowed_hosts = _csv(
+            os.getenv("PERSONAL_AI_OS_ALLOWED_HOSTS", "localhost,127.0.0.1")
+        )
+        if not allowed_hosts or any("*" in host for host in allowed_hosts):
+            raise RuntimeError(
+                "PERSONAL_AI_OS_ALLOWED_HOSTS must contain exact host names; wildcards are not allowed"
             )
         deployment_mode = DeploymentMode(
             os.getenv("PERSONAL_AI_OS_DEPLOYMENT_MODE", DeploymentMode.COMMUNITY.value)
@@ -187,6 +196,10 @@ class Settings:
             ),
             mcp_stdio_commands=_stdio_commands(
                 os.getenv("PERSONAL_AI_OS_MCP_STDIO_COMMANDS", "{}")
+            ),
+            allowed_hosts=allowed_hosts,
+            mcp_http_allowed_targets=_csv(
+                os.getenv("PERSONAL_AI_OS_MCP_HTTP_ALLOWED_TARGETS", "")
             ),
             provider_timeout_seconds=float(
                 os.getenv("PERSONAL_AI_OS_PROVIDER_TIMEOUT_SECONDS", "90")

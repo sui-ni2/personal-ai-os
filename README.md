@@ -39,6 +39,8 @@ The zero-cost path verifies safe startup, runtime version, unconfigured-provider
 
 ## Maintenance and security
 
+Security-sensitive deployment defaults and configuration are documented in [Security hardening](docs/security-hardening.md): exact Host allowlists, browser-bound confirmation, trusted proxy handling, HTTP MCP egress allowlists, and checksum-verified release tooling.
+
 Repository maintenance is executable rather than release-note-only:
 
 - normal pull requests run backend tests, Python compilation, frontend type checks/builds, and the no-key startup gate;

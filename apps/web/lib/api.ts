@@ -9,10 +9,23 @@ export type SseEvent = {
   created_at: string;
 };
 
+const csrfCookieName = "personal_ai_os_csrf";
+
+function requestHeaders(method: string, supplied?: HeadersInit): Headers {
+  const headers = new Headers(supplied);
+  headers.set("Content-Type", "application/json");
+  if (!["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()) && typeof document !== "undefined") {
+    const prefix = csrfCookieName + "=";
+    const cookie = document.cookie.split(";").map((item) => item.trim()).find((item) => item.startsWith(prefix));
+    if (cookie) headers.set("X-Personal-AI-OS-CSRF", decodeURIComponent(cookie.slice(prefix.length)));
+  }
+  return headers;
+}
+
 export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
-    headers: { "Content-Type": "application/json", ...(init?.headers || {}) },
+    headers: requestHeaders(init?.method || "GET", init?.headers),
   });
   if (!response.ok) throw new Error(`Request failed (${response.status})`);
   return response.json() as Promise<T>;
@@ -25,7 +38,7 @@ export async function streamSse(
 ): Promise<void> {
   const response = await fetch(path, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: requestHeaders("POST"),
     body: JSON.stringify(body),
   });
   if (!response.ok || !response.body) throw new Error(`Stream failed (${response.status})`);

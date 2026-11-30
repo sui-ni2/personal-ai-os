@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
 
+from .auth import require_browser_confirmation
 from .governance import GovernanceService
 from .routes import runtime_from
 from .schemas import (
@@ -121,6 +122,7 @@ def confirm_tool_action(
     request: Request,
 ) -> dict[str, object]:
     del payload
+    require_browser_confirmation(request, runtime_from(request).settings)
     item = _service(request).confirm_tool_action(confirmation_id)
     if item is None:
         raise HTTPException(status_code=409, detail="Tool action confirmation is missing, expired, or already used")
