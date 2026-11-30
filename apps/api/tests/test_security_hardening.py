@@ -141,5 +141,10 @@ def test_docker_deployment_does_not_trust_all_forwarded_headers() -> None:
     assert 'FORWARDED_ALLOW_IPS: "${FORWARDED_ALLOW_IPS:-127.0.0.1}"' in compose
     assert 'PERSONAL_AI_OS_ALLOWED_HOSTS: "${PERSONAL_AI_OS_ALLOWED_HOSTS:-localhost,127.0.0.1}"' in compose
     assert 'PERSONAL_AI_OS_MCP_HTTP_ALLOWED_TARGETS: "${PERSONAL_AI_OS_MCP_HTTP_ALLOWED_TARGETS:-}"' in compose
+    assert 'PERSONAL_AI_OS_REQUIRE_AUTH: "${PERSONAL_AI_OS_REQUIRE_AUTH:-false}"' in compose
+    assert 'PERSONAL_AI_OS_ACCESS_PASSWORD: "${PERSONAL_AI_OS_ACCESS_PASSWORD:-}"' in compose
+    assert 'PERSONAL_AI_OS_SESSION_SECRET: "${PERSONAL_AI_OS_SESSION_SECRET:-}"' in compose
+    assert 'PERSONAL_AI_OS_ACCESS_SESSION_HOURS: "${PERSONAL_AI_OS_ACCESS_SESSION_HOURS:-168}"' in compose
+    assert 'PERSONAL_AI_OS_CORS_ORIGINS: "${PERSONAL_AI_OS_CORS_ORIGINS:-http://localhost:3000}"' in compose
     assert "FORWARDED_ALLOW_IPS=127.0.0.1" in env_example
     assert "PERSONAL_AI_OS_ALLOWED_HOSTS=localhost,127.0.0.1" in env_example
