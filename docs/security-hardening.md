@@ -10,6 +10,19 @@ PERSONAL_AI_OS_ALLOWED_HOSTS=localhost,127.0.0.1,app.example.com
 
 TrustedHostMiddleware rejects requests whose Host header is not in this exact list. The local defaults are localhost and 127.0.0.1. Add the public hostname actually used by the browser when deploying behind a reverse proxy. Do not set * or a wildcard subdomain.
 
+## Public deployment access gate
+
+The Compose default is intended for loopback-only local use. Before exposing the application through a public reverse proxy, set all of the following in the host-side environment file:
+
+```bash
+PERSONAL_AI_OS_REQUIRE_AUTH=true
+PERSONAL_AI_OS_ACCESS_PASSWORD=<at-least-10-characters>
+PERSONAL_AI_OS_SESSION_SECRET=<at-least-32-random-characters>
+PERSONAL_AI_OS_ACCESS_SESSION_HOURS=168
+```
+
+Compose passes these values into the container. The API refuses to start when authentication is enabled but the password or session secret is missing or too short. Keep the API port bound to loopback and expose it through the reverse proxy; set `PERSONAL_AI_OS_ALLOWED_HOSTS` and `FORWARDED_ALLOW_IPS` to the exact public host and trusted proxy peer(s).
+
 ## Browser confirmation and cookie security
 
 GET /api/auth/status issues a random, host-only, SameSite=Strict CSRF cookie. The web client copies it into X-Personal-AI-OS-CSRF for mutation requests. External MCP action confirmation and core-data erase additionally require a valid matching token, a trusted Origin, and no Sec-Fetch-Site: cross-site marker.
