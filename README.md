@@ -23,7 +23,7 @@ Follow [5-minute evaluation](docs/5-minute-evaluation.md) after installation/sta
 
 ## Early testers wanted
 
-Personal AI OS `v0.3.0` is the current stable tagged release. **You do not need a paid API key to help test it.**
+Personal AI OS `v0.4.0` is the current stable tagged release. **You do not need a paid API key to help test it.**
 
 - **No API key:** the lowest-friction current-`main` path is `docker compose up --build -d` if Docker is installed. On Windows without Docker, run `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1`. See [Try without an API key](docs/try-without-api.md) for both verified paths and the manual smoke command. These paths make no billable model call on a fresh no-key checkout.
 - **Windows fresh install:** use [Issue #15](https://github.com/sui-ni2/personal-ai-os/issues/15) to report a fresh Windows source-checkout result, including failures or setup friction.

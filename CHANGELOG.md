@@ -6,6 +6,20 @@ This project follows Semantic Versioning for public releases.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-13
+
+### Added
+- **Personal AI Studio V2** (`/studio`): Mobile-first Claude-inspired warm-paper editorial workspace, Contacts and Group Hub, bot-isolated conversation drawer, unified top-right `+` creation entry, and clone/pin/hide workflows.
+- **Multimodal vision and instant screenshot pipeline**: Persistent media upload/serving via `/api/v2/studio/media`, instant screen capture and paste support in the composer, and multimodal vision routing across providers.
+- **OpenAI-compatible gateway (`compatible`)**: SSRF-hardened custom API endpoint relay and local gateway support with per-bot channel, model, and safety policy configuration.
+- **Multi-thread per-bot DM conversations**: SQLite schema v4 migration adding `v2_media` and allowing multiple independent DM conversations per bot while preserving existing conversation data.
+
+### Changed & Fixed
+- Stabilized streaming archival in Studio V2 without end-of-message flicker, enforced accessible theme switcher contracts and WCAG AA contrast tokens, and aligned provider readiness metadata and usage telemetry keys.
+
+### Community Feedback
+- Bug reports, UX critiques, and feature suggestions are welcome via GitHub Issues (欢迎大家测试体验，如有任何问题或优化建议请随时在 Issues 反馈).
+
 ## [0.3.0] - 2026-08-31
 
 ### Added

@@ -95,7 +95,7 @@ def _csrf_headers(client: TestClient) -> dict[str, str]:
 
 
 def test_health_and_secret_redaction(client: TestClient, runtime) -> None:
-    assert client.get("/health").json() == {"status": "ok", "version": "0.3.0"}
+    assert client.get("/health").json() == {"status": "ok", "version": "0.4.0"}
     settings = client.get("/api/settings").json()
     assert settings["secrets"] == {"storage": "environment", "values_exposed": False}
     assert "api_key" not in json.dumps(settings).lower()

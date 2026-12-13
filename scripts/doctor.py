@@ -72,7 +72,7 @@ def _application_version() -> str:
         return metadata.version("personal-ai-os-api")
     except metadata.PackageNotFoundError:
         # This script is also supported directly from a source checkout.
-        return "0.3.0-source"
+        return "0.4.0-source"
 
 
 def _backup_health(path: Path) -> dict[str, object]:
