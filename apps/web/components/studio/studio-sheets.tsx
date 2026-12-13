@@ -85,7 +85,7 @@ function ProviderProbeControl({ providerId, configured }: { providerId: string; 
           className="text-xs leading-snug"
           style={{
             color:
-              result.status === "ok"
+              result.status === "connected" || result.status === "ok"
                 ? "var(--st-ok)"
                 : result.status === "unconfigured" || result.status === "limited"
                   ? "var(--st-warn)"

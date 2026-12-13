@@ -131,7 +131,7 @@ export type StudioMediaUploadResponse = {
 
 export type StudioProviderCheckResponse = {
   provider: string;
-  status: "ok" | "unconfigured" | "limited" | "error";
+  status: "connected" | "ok" | "unconfigured" | "limited" | "error";
   model?: string;
   message: string;
 };

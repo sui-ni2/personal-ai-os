@@ -107,6 +107,10 @@ def collect_report(data_dir: Path, install_dir: Path | None = None) -> dict[str,
     provider_state = {
         "openai": bool(os.getenv("PERSONAL_AI_OS_OPENAI_API_KEY")),
         "anthropic": bool(os.getenv("PERSONAL_AI_OS_ANTHROPIC_API_KEY")),
+        "compatible": bool(
+            os.getenv("PERSONAL_AI_OS_COMPATIBLE_API_KEY")
+            and os.getenv("PERSONAL_AI_OS_COMPATIBLE_ENDPOINT")
+        ),
         "ollama_enabled": os.getenv("PERSONAL_AI_OS_OLLAMA_ENABLED", "false").lower() in {"1", "true", "yes"},
     }
     recovery_dir = data_dir / "project-recovery"

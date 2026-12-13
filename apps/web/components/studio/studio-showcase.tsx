@@ -711,8 +711,8 @@ export function StudioShowcase() {
           </button>
           <button
             type="button"
-            title="订阅与 API 渠道"
-            aria-label="订阅与 API 渠道"
+            title="模型渠道与网关"
+            aria-label="模型渠道与网关"
             className="st-rail-btn"
             style={{ color: "var(--st-muted)" }}
             onClick={() => setOverlay("connectors")}
@@ -1410,7 +1410,7 @@ export function StudioShowcase() {
             <span className="flex items-start gap-2.5 min-w-0">
               <Cable size={15} style={{ color: "var(--st-muted)", marginTop: 2 }} />
               <span className="min-w-0">
-                <span className="block text-sm font-medium">订阅与 API 授权</span>
+                <span className="block text-sm font-medium">渠道网关与授权</span>
                 <span className="block text-xs" style={{ color: "var(--st-muted)" }}>管理渠道与连接</span>
               </span>
             </span>
