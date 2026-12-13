@@ -45,12 +45,19 @@ class Conversation(BaseModel):
     updated_at: datetime = Field(default_factory=utc_now)
 
 
+class MessageImage(BaseModel):
+    media_type: Literal["image/png", "image/jpeg", "image/webp"]
+    data_base64: str = Field(min_length=1)
+    name: str = ""
+
+
 class Message(BaseModel):
     id: str
     conversation_id: str
     role: MessageRole
     content: str
     tool_refs: list[str] = Field(default_factory=list)
+    images: list[MessageImage] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
 
 

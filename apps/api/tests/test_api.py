@@ -95,7 +95,7 @@ def _csrf_headers(client: TestClient) -> dict[str, str]:
 
 
 def test_health_and_secret_redaction(client: TestClient, runtime) -> None:
-    assert client.get("/health").json() == {"status": "ok", "version": "0.3.0"}
+    assert client.get("/health").json() == {"status": "ok", "version": "0.4.0"}
     settings = client.get("/api/settings").json()
     assert settings["secrets"] == {"storage": "environment", "values_exposed": False}
     assert "api_key" not in json.dumps(settings).lower()
@@ -329,8 +329,10 @@ def test_realtime_session_uses_server_key_context_and_transcription(
     captured: dict[str, Any] = {}
 
     class FakeAsyncClient:
-        def __init__(self, timeout: int) -> None:
+        def __init__(self, timeout: int, *, follow_redirects: bool, trust_env: bool) -> None:
             assert timeout == 30
+            assert follow_redirects is False
+            assert trust_env is False
 
         async def __aenter__(self):
             return self

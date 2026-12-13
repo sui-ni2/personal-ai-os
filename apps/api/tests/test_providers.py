@@ -4,9 +4,11 @@ import json
 
 import httpx
 import pytest
-from personal_ai_os_core import Message, MessageRole
+from personal_ai_os.config import _compatible_endpoint
+from personal_ai_os_core import Message, MessageImage, MessageRole
 from personal_ai_os_providers import (
     AnthropicAdapter,
+    CompatibleAdapter,
     OllamaAdapter,
     OpenAIAdapter,
     ProviderNotConfigured,
@@ -307,3 +309,81 @@ async def test_provider_followup_uses_native_tool_result_protocol() -> None:
     anthropic_messages = captured.pop()["messages"]
     assert anthropic_messages[-2]["content"][0]["name"] == "system_echo"
     assert anthropic_messages[-1]["content"][0]["type"] == "tool_result"
+
+
+@pytest.mark.asyncio
+async def test_multimodal_images_serialize_for_openai_compatible_and_anthropic() -> None:
+    captured: list[dict[str, object]] = []
+    vision_msg = [
+        Message(
+            id="vision-1",
+            conversation_id="conv-1",
+            role=MessageRole.USER,
+            content="Analyze this screen.",
+            images=[
+                MessageImage(
+                    media_type="image/png",
+                    data_base64="iVBORw0KGgo=",
+                    name="screen.png",
+                )
+            ],
+        )
+    ]
+
+    def openai_handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content))
+        body = 'data: {"choices":[{"delta":{"content":"seen"}}]}\n\ndata: [DONE]\n\n'
+        return httpx.Response(200, text=body, request=request)
+
+    unconfigured_compatible = CompatibleAdapter("test-key", ("deepseek-chat",), endpoint=None)
+    assert unconfigured_compatible.configured is False
+
+    compatible = CompatibleAdapter(
+        "test-key",
+        ("gpt-4o",),
+        transport=httpx.MockTransport(openai_handler),
+        endpoint="https://relay.example.test/v1/chat/completions",
+    )
+    assert compatible.configured is True
+    assert [c async for c in compatible.stream(vision_msg, "gpt-4o")] == ["seen"]
+    compat_payload = captured.pop()["messages"][0]
+    assert compat_payload["content"] == [
+        {"type": "text", "text": "Analyze this screen."},
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64,iVBORw0KGgo="}},
+    ]
+
+    def anthropic_handler(request: httpx.Request) -> httpx.Response:
+        captured.append(json.loads(request.content))
+        body = 'data: {"type":"content_block_delta","delta":{"text":"seen"}}\n\ndata: {"type":"message_stop"}\n\n'
+        return httpx.Response(200, text=body, request=request)
+
+    anthropic = AnthropicAdapter(
+        "test-key",
+        ("claude-sonnet-4-5",),
+        transport=httpx.MockTransport(anthropic_handler),
+        endpoint="https://test.anthropic.local/messages",
+    )
+    assert [c async for c in anthropic.stream(vision_msg, "claude-sonnet-4-5")] == ["seen"]
+    anth_payload = captured.pop()["messages"][0]
+    assert anth_payload["content"] == [
+        {
+            "type": "image",
+            "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw0KGgo="},
+        },
+        {"type": "text", "text": "Analyze this screen."},
+    ]
+
+
+def test_compatible_endpoint_security_policy() -> None:
+    assert _compatible_endpoint("https://api.deepseek.com/v1/chat/completions/") == "https://api.deepseek.com/v1/chat/completions"
+    assert _compatible_endpoint("http://127.0.0.1:8080/v1/chat/completions") == "http://127.0.0.1:8080/v1/chat/completions"
+    assert _compatible_endpoint("http://localhost:8000/v1/chat/completions") == "http://localhost:8000/v1/chat/completions"
+    for bad in (
+        "http://api.deepseek.com/v1/chat/completions",
+        "https://192.168.1.10/v1/chat/completions",
+        "http://169.254.169.254/v1/chat/completions",
+        "https://api.deepseek.com/v1/responses",
+        "https://user:pass@api.deepseek.com/v1/chat/completions",
+    ):
+        with pytest.raises(RuntimeError):
+            _compatible_endpoint(bad)

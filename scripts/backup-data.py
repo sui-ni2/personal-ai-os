@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -26,22 +27,30 @@ def build_backup(data_dir: Path, output_dir: Path) -> Path:
     output_dir = output_dir.resolve()
     if not data_dir.is_dir():
         raise SystemExit(f"Data directory does not exist: {data_dir}")
+    if output_dir == data_dir or output_dir.is_relative_to(data_dir):
+        raise SystemExit(
+            f"Output directory must not be the same as or inside the data directory: {output_dir}"
+        )
     output_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     archive = output_dir / f"personal-ai-os-data-{timestamp}-{uuid4().hex}.zip"
     with tempfile.TemporaryDirectory(prefix="personal-ai-os-backup-") as temporary:
         staging = Path(temporary) / "data"
         staging.mkdir()
-        for source in data_dir.rglob("*"):
-            relative = source.relative_to(data_dir)
-            destination = staging / relative
-            if source.is_dir():
-                destination.mkdir(parents=True, exist_ok=True)
-            elif source.suffix in {".db", ".sqlite", ".sqlite3"}:
-                snapshot_database(source, destination)
-            elif not any(source.name.endswith(suffix) for suffix in ("-wal", "-shm", "-journal")):
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(source, destination)
+        for root, directories, files in os.walk(data_dir, followlinks=False):
+            directory = Path(root)
+            directories[:] = [name for name in directories if not (directory / name).is_symlink()]
+            staged_dir = staging / directory.relative_to(data_dir)
+            staged_dir.mkdir(parents=True, exist_ok=True)
+            for name in files:
+                source = directory / name
+                if source.is_symlink():
+                    continue
+                destination = staged_dir / name
+                if source.suffix in {".db", ".sqlite", ".sqlite3"}:
+                    snapshot_database(source, destination)
+                elif not name.endswith(("-wal", "-shm", "-journal")):
+                    shutil.copy2(source, destination)
         manifest = {
             "format": "personal-ai-os-data-backup-v1",
             "created_at": datetime.now(timezone.utc).isoformat(),
@@ -54,7 +63,7 @@ def build_backup(data_dir: Path, output_dir: Path) -> Path:
             bundle.write(staging, "data/")
             for item in Path(temporary).rglob("*"):
                 if item.is_file():
-                    bundle.write(item, item.relative_to(temporary))
+                    bundle.write(item, item.relative_to(temporary).as_posix())
     with zipfile.ZipFile(archive) as bundle:
         if bundle.testzip() is not None or "manifest.json" not in bundle.namelist():
             archive.unlink(missing_ok=True)

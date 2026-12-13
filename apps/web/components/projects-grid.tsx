@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type ComponentType } from "react";
 import { ArrowRight, CircleDot, Code2, Dices, FolderKanban, Microscope, Sparkles } from "lucide-react";
-import { apiJson } from "@/lib/api";
+import { apiJson, PROJECTS_CHANGED_EVENT } from "@/lib/api";
 import { ProjectHandoffPanel } from "@/components/project-handoff-panel";
 import { ProjectRecoveryPanel } from "@/components/project-recovery-panel";
 import { ProjectControlCenter } from "@/components/project-control-center";
@@ -44,6 +44,19 @@ export function ProjectsGrid() {
   const [newProjectDescription, setNewProjectDescription] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [recoveryRevision, setRecoveryRevision] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!items.length) return;
+    function selectFromHash() {
+      const hash = window.location.hash.slice(1);
+      const project = items.find((item) => encodeURIComponent(item.id) === hash);
+      if (project) setSelectedProjectId(project.id);
+    }
+    selectFromHash();
+    window.addEventListener("hashchange", selectFromHash);
+    return () => window.removeEventListener("hashchange", selectFromHash);
+  }, [items]);
 
   useEffect(() => {
     void apiJson<{ items: Project[] }>("/api/projects")
@@ -76,6 +89,7 @@ export function ProjectsGrid() {
         body: JSON.stringify({ name: newProjectName.trim(), description: newProjectDescription.trim() }),
       });
       setItems((current) => [...current, created]);
+      window.dispatchEvent(new CustomEvent(PROJECTS_CHANGED_EVENT, { detail: created }));
       setNewProjectName("");
       setNewProjectDescription("");
     } catch {
@@ -98,10 +112,10 @@ export function ProjectsGrid() {
         <form className="mb-4 grid gap-2 rounded-card border border-line bg-surface/45 p-3 sm:grid-cols-[minmax(0,0.7fr)_minmax(0,1fr)_auto]" onSubmit={(event) => { event.preventDefault(); void createProject(); }}>
           <label><span className="sr-only">New project name</span><input className="field w-full" value={newProjectName} onChange={(event) => setNewProjectName(event.target.value)} placeholder="Project name" maxLength={120} required /></label>
           <label><span className="sr-only">New project description</span><input className="field w-full" value={newProjectDescription} onChange={(event) => setNewProjectDescription(event.target.value)} placeholder="What are you working on?" maxLength={500} required /></label>
-          <button className="button-secondary min-h-10" disabled={creating}>{creating ? "Creating…" : "Create project"}</button>
+          <button className="button-secondary" disabled={creating}>{creating ? "Creating…" : "Create project"}</button>
           {createError ? <p className="sm:col-span-3 text-xs leading-5 text-danger">{createError}</p> : null}
         </form>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid items-start gap-4 sm:grid-cols-2">
           {items.map((item) => {
             const Icon = iconMap[item.icon] || FolderKanban;
             const activity = lastActivity[item.id];
@@ -118,12 +132,20 @@ export function ProjectsGrid() {
                   <div className="flex items-center gap-1"><button className="button-quiet px-2 text-accent-hover" onClick={() => setSelectedProjectId(item.id)}>Control</button><Link href={item.id === "p5" ? "/projects/p5" : `/chat?project=${encodeURIComponent(item.id)}`} className="button-quiet px-2 text-accent-hover">Open <ArrowRight aria-hidden size={15} /></Link></div>
                 </div>
                 <ProjectHandoffPanel projectId={item.id} projectName={item.name} />
-                <ProjectRecoveryPanel projectId={item.id} projectName={item.name} />
+                <div className="project-recovery">
+                  <ProjectRecoveryPanel key={recoveryRevision[item.id] ?? 0} projectId={item.id} projectName={item.name} />
+                </div>
               </article>
             );
           })}
         </div>
-        {selectedProjectId ? <ProjectControlCenter projectId={selectedProjectId} /> : null}
+        {selectedProjectId && (
+          <ProjectControlCenter
+            key={selectedProjectId}
+            projectId={selectedProjectId}
+            onCheckpointSaved={(projectId) => setRecoveryRevision((current) => ({ ...current, [projectId]: (current[projectId] ?? 0) + 1 }))}
+          />
+        )}
       </section>
 
       <section aria-labelledby="planned-projects">

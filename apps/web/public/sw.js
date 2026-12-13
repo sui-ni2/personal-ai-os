@@ -1,4 +1,4 @@
-const CACHE_NAME = "personal-ai-os-v2";
+const CACHE_NAME = "personal-ai-os-v3";
 const CORE_ASSETS = [
   "/",
   "/chat",

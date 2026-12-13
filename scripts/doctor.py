@@ -72,7 +72,7 @@ def _application_version() -> str:
         return metadata.version("personal-ai-os-api")
     except metadata.PackageNotFoundError:
         # This script is also supported directly from a source checkout.
-        return "0.3.0-source"
+        return "0.4.0-source"
 
 
 def _backup_health(path: Path) -> dict[str, object]:
@@ -107,6 +107,10 @@ def collect_report(data_dir: Path, install_dir: Path | None = None) -> dict[str,
     provider_state = {
         "openai": bool(os.getenv("PERSONAL_AI_OS_OPENAI_API_KEY")),
         "anthropic": bool(os.getenv("PERSONAL_AI_OS_ANTHROPIC_API_KEY")),
+        "compatible": bool(
+            os.getenv("PERSONAL_AI_OS_COMPATIBLE_API_KEY")
+            and os.getenv("PERSONAL_AI_OS_COMPATIBLE_ENDPOINT")
+        ),
         "ollama_enabled": os.getenv("PERSONAL_AI_OS_OLLAMA_ENABLED", "false").lower() in {"1", "true", "yes"},
     }
     recovery_dir = data_dir / "project-recovery"

@@ -11,11 +11,12 @@ from .base import (
     ProviderToolCall,
 )
 from .ollama import OllamaAdapter
-from .openai import OpenAIAdapter
+from .openai import CompatibleAdapter, OpenAIAdapter
 from .registry import ProviderRegistry
 
 __all__ = [
     "AnthropicAdapter",
+    "CompatibleAdapter",
     "OllamaAdapter",
     "OpenAIAdapter",
     "ProviderAdapter",

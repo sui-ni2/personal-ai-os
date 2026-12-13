@@ -1,6 +1,13 @@
+import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { defineConfig, devices } from "@playwright/test";
 
-const python = process.env.PERSONAL_AI_OS_E2E_PYTHON || "python";
+const windows = process.platform === "win32";
+const venvPython = windows ? ".venv\\Scripts\\python.exe" : ".venv/bin/python";
+const python = process.env.PERSONAL_AI_OS_E2E_PYTHON?.trim() || (existsSync(venvPython) ? venvPython : "python");
+const pythonCommand = windows ? `"${python}"` : `'${python.replaceAll("'", "'\\''")}'`;
+const pnpm = spawnSync("pnpm --version", { shell: true, stdio: "ignore" }).status === 0 ? "pnpm" : "corepack pnpm";
+const channel = process.env.PLAYWRIGHT_BROWSER_CHANNEL?.trim() || undefined;
 
 export default defineConfig({
   testDir: "e2e",
@@ -15,18 +22,18 @@ export default defineConfig({
     trace: "retain-on-failure",
   },
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
-    { name: "mobile-chromium", use: { ...devices["Pixel 7"] } },
+    { name: "chromium", use: { ...devices["Desktop Chrome"], channel } },
+    { name: "mobile-chromium", use: { ...devices["Pixel 7"], channel } },
   ],
   webServer: [
     {
-      command: `${python} scripts/e2e-api.py --data-dir output/playwright/e2e-data --port 8000`,
+      command: `${pythonCommand} scripts/e2e-api.py --data-dir output/playwright/e2e-data --port 8000`,
       url: "http://127.0.0.1:8000/health",
       reuseExistingServer: false,
       timeout: 45_000,
     },
     {
-      command: "pnpm --filter @personal-ai-os/web dev --hostname 127.0.0.1 --port 3000",
+      command: `${pnpm} --filter @personal-ai-os/web dev --hostname 127.0.0.1 --port 3000`,
       url: "http://127.0.0.1:3000",
       reuseExistingServer: false,
       timeout: 60_000,

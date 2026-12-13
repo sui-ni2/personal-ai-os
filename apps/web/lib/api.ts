@@ -11,9 +11,12 @@ export type SseEvent = {
 
 const csrfCookieName = "personal_ai_os_csrf";
 
-function requestHeaders(method: string, supplied?: HeadersInit): Headers {
+export const AUTH_REQUIRED_EVENT = "personal-ai-os:auth-required";
+export const PROJECTS_CHANGED_EVENT = "personal-ai-os:projects-changed";
+
+export function requestHeaders(method = "GET", supplied?: HeadersInit): Headers {
   const headers = new Headers(supplied);
-  headers.set("Content-Type", "application/json");
+  if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
   if (!["GET", "HEAD", "OPTIONS"].includes(method.toUpperCase()) && typeof document !== "undefined") {
     const prefix = csrfCookieName + "=";
     const cookie = document.cookie.split(";").map((item) => item.trim()).find((item) => item.startsWith(prefix));
@@ -22,12 +25,24 @@ function requestHeaders(method: string, supplied?: HeadersInit): Headers {
   return headers;
 }
 
+export function notifyAuthRequired(path: string, status: number) {
+  if (status !== 401 || typeof window === "undefined") return;
+  const url = new URL(path, window.location.origin);
+  if (url.origin === window.location.origin && url.pathname.startsWith("/api/") &&
+      !["/api/auth/login", "/api/auth/status"].includes(url.pathname.replace(/\/$/, ""))) {
+    window.dispatchEvent(new CustomEvent(AUTH_REQUIRED_EVENT));
+  }
+}
+
 export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
     headers: requestHeaders(init?.method || "GET", init?.headers),
   });
-  if (!response.ok) throw new Error(`Request failed (${response.status})`);
+  if (!response.ok) {
+    notifyAuthRequired(path, response.status);
+    throw new Error(`Request failed (${response.status})`);
+  }
   return response.json() as Promise<T>;
 }
 
@@ -41,7 +56,10 @@ export async function streamSse(
     headers: requestHeaders("POST"),
     body: JSON.stringify(body),
   });
-  if (!response.ok || !response.body) throw new Error(`Stream failed (${response.status})`);
+  if (!response.ok || !response.body) {
+    notifyAuthRequired(path, response.status);
+    throw new Error(`Stream failed (${response.status})`);
+  }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";

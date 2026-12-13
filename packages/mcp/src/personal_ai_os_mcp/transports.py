@@ -51,6 +51,21 @@ class ExternalMCPTransport(Protocol):
     async def request(self, payload: dict[str, Any]) -> dict[str, Any]: ...
 
 
+def _is_public_dns_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    mapped = getattr(address, "ipv4_mapped", None)
+    candidates = (address, mapped) if mapped is not None else (address,)
+    return all(
+        candidate.is_global
+        and not candidate.is_loopback
+        and not candidate.is_private
+        and not candidate.is_link_local
+        and not candidate.is_multicast
+        and not candidate.is_unspecified
+        and not candidate.is_reserved
+        for candidate in candidates
+    )
+
+
 async def _resolve_endpoint(
     endpoint: str, timeout_seconds: float = DNS_RESOLUTION_TIMEOUT_SECONDS
 ) -> tuple[Any, str, int, ipaddress.IPv4Address | ipaddress.IPv6Address]:
@@ -92,23 +107,23 @@ async def _resolve_endpoint(
             raise MCPInvocationError("HTTP MCP connector hostname returned no usable addresses")
         # A hostname must resolve only to public addresses. Reject mixed public/private
         # answers rather than selecting the public answer and leaving a rebinding path.
-        if any(
-            not address.is_global
-            or address.is_link_local
-            or address.is_multicast
-            or address.is_unspecified
-            or address.is_reserved
-            for address in addresses
-        ):
+        if not all(_is_public_dns_address(address) for address in addresses):
             raise MCPInvocationError("HTTP MCP connector hostname resolved to a non-public address")
         pinned_address = addresses[0]
     else:
+        effective = getattr(literal, "ipv4_mapped", None) or literal
         if (
-            literal.is_link_local
+            effective.is_link_local
+            or effective.is_multicast
+            or effective.is_unspecified
+            or literal.is_link_local
             or literal.is_multicast
             or literal.is_unspecified
-            or literal.is_reserved
-            or (not literal.is_global and not (literal.is_loopback or literal.is_private))
+            or (not effective.is_loopback and (
+                effective.is_reserved
+                or literal.is_reserved
+                or (not effective.is_global and not effective.is_private)
+            ))
         ):
             raise MCPInvocationError("HTTP MCP connector uses a prohibited IP address")
         # Non-public IP literals are usable only because ConnectorRegistry requires an

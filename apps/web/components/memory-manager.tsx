@@ -2,9 +2,10 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Archive, Check, ChevronDown, Pencil, Plus, Search, XCircle } from "lucide-react";
-import { apiJson } from "@/lib/api";
+import { apiJson, PROJECTS_CHANGED_EVENT } from "@/lib/api";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui-states";
 
+type ProjectOption = { id: string; name: string };
 type MemoryStatus = "proposed" | "active" | "inactive" | "rejected" | "stale" | "expired" | "superseded" | "conflict_review_required";
 
 type Memory = {
@@ -32,6 +33,9 @@ export function MemoryManager() {
   const [text, setText] = useState("");
   const [source, setSource] = useState("user");
   const [type, setType] = useState("fact");
+  const [projects, setProjects] = useState<ProjectOption[]>([{ id: "general", name: "General" }]);
+  const [projectFilter, setProjectFilter] = useState("");
+  const [memoryProject, setMemoryProject] = useState("general");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<(typeof filters)[number]>("all");
   const [statusFilter, setStatusFilter] = useState<(typeof statusFilters)[number]>("active");
@@ -55,7 +59,33 @@ export function MemoryManager() {
     }
   }
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    const readProject = () => setProjectFilter(new URLSearchParams(window.location.search).get("project") || "");
+    readProject();
+    void load();
+    window.addEventListener("popstate", readProject);
+    return () => window.removeEventListener("popstate", readProject);
+  }, []);
+
+  useEffect(() => {
+    let pending: AbortController | undefined;
+    function refreshProjects() {
+      pending?.abort();
+      const controller = new AbortController();
+      pending = controller;
+      void apiJson<{ items: ProjectOption[] }>("/api/projects", { signal: controller.signal, cache: "no-store" })
+        .then(({ items }) => { if (!controller.signal.aborted) setProjects(items); })
+        .catch(() => { /* Keep the last available project list. */ });
+    }
+    refreshProjects();
+    window.addEventListener(PROJECTS_CHANGED_EVENT, refreshProjects);
+    return () => {
+      pending?.abort();
+      window.removeEventListener(PROJECTS_CHANGED_EVENT, refreshProjects);
+    };
+  }, []);
+
+  const projectNames = useMemo(() => new Map(projects.map((item) => [item.id, item.name])), [projects]);
 
   const visibleItems = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -65,10 +95,12 @@ export function MemoryManager() {
         || (statusFilter === "active" && item.status === "active")
         || (statusFilter === "review" && ["proposed", "conflict_review_required"].includes(item.status))
         || (statusFilter === "inactive" && ["inactive", "rejected", "stale", "expired", "superseded"].includes(item.status));
-      const textMatches = !normalized || `${item.text} ${item.source} ${item.project_id || ""}`.toLowerCase().includes(normalized);
-      return typeMatches && statusMatches && textMatches;
+      const projectMatches = !projectFilter || item.project_id === projectFilter;
+      const projectName = item.project_id ? projectNames.get(item.project_id) ?? item.project_id : "Global";
+      const textMatches = !normalized || `${item.text} ${item.source} ${projectName}`.toLowerCase().includes(normalized);
+      return typeMatches && statusMatches && projectMatches && textMatches;
     });
-  }, [filter, items, query, statusFilter]);
+  }, [filter, items, projectFilter, projectNames, query, statusFilter]);
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -78,11 +110,12 @@ export function MemoryManager() {
     try {
       await apiJson("/api/memory", {
         method: "POST",
-        body: JSON.stringify({ type, text: text.trim(), source, confidence: 1, project_id: "general", status: "proposed", provenance: { kind: "user_entry" } }),
+        body: JSON.stringify({ type, text: text.trim(), source, confidence: 1, project_id: memoryProject, status: "proposed", provenance: { kind: "user_entry" } }),
       });
       setText("");
       setSaved(true);
       setStatusFilter("review");
+      if (projectFilter) setProjectFilter(memoryProject);
       window.setTimeout(() => setSaved(false), 1600);
       await load();
     } catch {
@@ -125,7 +158,12 @@ export function MemoryManager() {
           <Search aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-text-tertiary" size={17} strokeWidth={1.7} />
           <input className="field w-full pl-10" type="search" aria-label="Search memory" placeholder="Search memory" value={query} onChange={(event) => setQuery(event.target.value)} />
         </label>
-        <details className="group relative">
+        <select className="field w-full lg:max-w-56" aria-label="Filter memory by project" value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}>
+          <option value="">All projects</option>
+          {projectFilter && !projectNames.has(projectFilter) && <option value={projectFilter}>{projectFilter}</option>}
+          {projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+        </select>
+        <details className="group relative shrink-0">
           <summary className="button-primary cursor-pointer list-none"><Plus aria-hidden size={17} />Add memory</summary>
           <form onSubmit={create} className="panel-elevated mt-2 p-4 lg:absolute lg:right-0 lg:z-20 lg:w-[420px]">
             <div className="flex items-center justify-between gap-3">
@@ -142,6 +180,11 @@ export function MemoryManager() {
                 <input className="field mt-1.5 w-full" value={source} onChange={(event) => setSource(event.target.value)} />
               </label>
             </div>
+            <label className="mt-3 block text-xs font-medium text-text-secondary">Project
+              <select className="field mt-1.5 w-full" value={memoryProject} onChange={(event) => setMemoryProject(event.target.value)}>
+                {projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </label>
             <label className="mt-3 block text-xs font-medium text-text-secondary">Memory
               <textarea className="textarea-field mt-1.5 min-h-32 w-full resize-y" value={text} onChange={(event) => setText(event.target.value)} placeholder="A preference, rule, or verified fact…" />
             </label>
@@ -174,11 +217,11 @@ export function MemoryManager() {
       {!loading && !error && visibleItems.length > 0 && (
         <section className="grid gap-3 md:grid-cols-2" aria-label="Saved memories">
           {visibleItems.map((item) => (
-            <article key={item.id} className={`panel flex flex-col p-4 sm:p-5 md:min-h-48 ${item.status === "active" ? "" : "bg-surface/55"}`}>
+            <article key={item.id} className="panel min-w-0 flex flex-col p-4 sm:p-5 md:min-h-48">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex flex-wrap gap-2">
                   <span className="chip capitalize">{item.type}</span>
-                  <span className={`chip ${item.status === "active" ? "bg-success/10 text-success" : item.status === "conflict_review_required" ? "bg-warning/10 text-warning" : ""}`}>{item.status.replaceAll("_", " ")}</span>
+                  <span className={`chip ${item.status === "active" ? "bg-[var(--success-bg)] text-success" : item.status === "conflict_review_required" ? "bg-[var(--warning-bg)] text-warning" : ""}`}>{item.status.replaceAll("_", " ")}</span>
                 </div>
                 {item.status !== "active" && <Archive aria-label={item.status} size={16} className="text-text-tertiary" />}
               </div>
@@ -186,12 +229,12 @@ export function MemoryManager() {
                 <div className="mt-4 space-y-2"><textarea aria-label="Edit memory" className="textarea-field min-h-28 w-full" value={draftText} onChange={(event) => setDraftText(event.target.value)} /><div className="flex gap-2"><button className="button-secondary text-xs" onClick={() => { void update(item, { text: draftText.trim() }); setEditingId(null); }}>Save edit</button><button className="button-quiet text-xs" onClick={() => setEditingId(null)}>Cancel</button></div></div>
               ) : <p className="mt-4 flex-1 text-[15px] leading-7 sm:mt-5">{item.text}</p>}
               <div className="mt-5 flex items-center justify-between gap-4 border-t border-line pt-4">
-                <p className="truncate text-xs text-text-tertiary">{item.project_id || "General"} · {item.source}</p>
+                <p className="truncate text-xs text-text-tertiary">{item.project_id ? projectNames.get(item.project_id) ?? item.project_id : "Global"} · {item.source}</p>
                 <div className="flex shrink-0 gap-1"><button className="button-quiet px-2 text-xs" aria-label="Edit memory" onClick={() => { setEditingId(item.id); setDraftText(item.text); }}><Pencil aria-hidden size={14} /></button>{item.status === "active" ? <button className="button-quiet px-2 text-xs" onClick={() => void update(item, { status: "inactive" })}>Pause</button> : <button className="button-quiet px-2 text-xs" onClick={() => void update(item, { status: "active" })}>{item.status === "inactive" ? "Activate" : "Accept"}</button>}</div>
               </div>
               {["proposed", "conflict_review_required"].includes(item.status) && <div className="mt-3 flex flex-wrap gap-2 rounded-small bg-surface-subtle p-3"><p className="w-full text-xs text-text-secondary">Review before this memory can affect future context.</p><button className="button-secondary text-xs" onClick={() => void update(item, { status: "active" })}>Accept</button><button className="button-quiet text-xs" onClick={() => void update(item, { status: "rejected" })}><XCircle aria-hidden size={14} />Reject</button>{item.status === "conflict_review_required" && <><button className="button-quiet text-xs" onClick={() => void resolve(item, "replace")}>Replace existing</button><button className="button-quiet text-xs" onClick={() => void resolve(item, "merge")}>Use edited merge</button><button className="button-quiet text-xs" onClick={() => void resolve(item, "keep_existing")}>Keep existing</button><button className="button-quiet text-xs" onClick={() => void resolve(item, "keep_both")}>Keep both in General</button></>}</div>}
               <details className="mt-2">
-                <summary className="cursor-pointer text-xs text-text-tertiary">Details</summary>
+                <summary className="flex min-h-11 cursor-pointer items-center text-xs text-text-tertiary">Details</summary>
                 <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-small bg-surface-subtle p-3 font-mono text-[11px] text-text-secondary">
                   <dt>ID</dt><dd className="truncate">{item.id}</dd>
                   <dt>Confidence</dt><dd>{item.confidence}</dd>

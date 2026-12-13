@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 
 from fastapi.testclient import TestClient
 
@@ -113,6 +114,7 @@ def test_completed_workflow_does_not_imply_external_action(client: TestClient) -
     record = response.json()["workflow_records"][0]
     assert record["recorded_status"] == "completed"
     assert record["evidence_label"] == "WORKFLOW_POSITION"
+    assert record["verification_status"] == "REPORTED"
     assert record["external_execution"] == "UNVERIFIED"
     assert record["next_step"] is None
     assert record["transition_history_integrity"] == "complete"
@@ -219,6 +221,8 @@ def test_unknown_external_outcome_requires_confirmation_without_exposing_details
     assert response.status_code == 200
     records = {item["execution_id"]: item for item in response.json()["execution_records"]}
     assert other_project not in records
+    assert records[unknown]["verification_status"] == "UNKNOWN"
+    assert records[completed]["verification_status"] == "REPORTED"
     assert records[unknown]["evidence_label"] == "NEEDS_CONFIRMATION"
     assert records[unknown]["reason_code"] == "EXTERNAL_SIDE_EFFECT_OUTCOME_UNKNOWN"
     assert records[completed]["evidence_label"] == "RECORDED"
@@ -358,3 +362,32 @@ def test_classifier_rejects_missing_or_inconsistent_metadata() -> None:
         "side_effect_status": "outcome_unknown", "created_at": "now", "updated_at": "now",
     })
     assert execution["evidence_label"] == "NEEDS_CONFIRMATION"
+
+
+
+def test_reconciliation_counts_all_five_verification_statuses(client, runtime) -> None:
+    for key in ("reported", "stale", "verified", "unknown", "contradicted"):
+        _put_state(client, key, "initial", lock=(key == "verified"))
+    for key in ("unknown", "contradicted"):
+        _put_state(client, key, "updated", expected_version=1)
+    with closing(_private_project_db(runtime)) as connection, connection:
+        connection.execute("UPDATE current_state SET status = 'superseded' WHERE key = 'stale'")
+        connection.execute("DELETE FROM state_history WHERE key = 'unknown'")
+        connection.execute("UPDATE state_history SET version = 99 WHERE key = 'contradicted'")
+
+    response = client.get("/api/projects/general/control-center/reconciliation-preview")
+    assert response.status_code == 200
+    payload = response.json()
+    assert {item["key"]: item["verification_status"] for item in payload["state_records"]} == {
+        "verified": "VERIFIED", "reported": "REPORTED", "unknown": "UNKNOWN",
+        "stale": "STALE", "contradicted": "CONTRADICTED",
+    }
+    assert payload["summary"] == {
+        "by_label": {
+            "RECORDED": 3, "WORKFLOW_POSITION": 0, "NEEDS_CONFIRMATION": 0,
+            "CONFLICT": 1, "INSUFFICIENT_EVIDENCE": 1,
+        },
+        "by_verification_status": {
+            "VERIFIED": 1, "REPORTED": 1, "UNKNOWN": 1, "STALE": 1, "CONTRADICTED": 1,
+        },
+    }

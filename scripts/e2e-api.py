@@ -134,13 +134,28 @@ def main() -> None:
         E2EProvider("openai", "openai-e2e"),
         E2EProvider("anthropic", "anthropic-e2e"),
     ])
-    runtime.external_mcp.create({
+    connector_payload = {
         "name": "Deterministic external confirmation",
         "transport": "http",
         "endpoint": tool_server.endpoint,
         "enabled": True,
         "allowed_tools": ["external.echo"],
-    })
+    }
+    existing_connector = next(
+        (connector for connector in runtime.external_mcp.list() if connector.name == connector_payload["name"]),
+        None,
+    )
+    if existing_connector is None:
+        runtime.external_mcp.create(connector_payload)
+    else:
+        runtime.external_mcp.update(
+            existing_connector.id,
+            {
+                "endpoint": tool_server.endpoint,
+                "enabled": True,
+                "allowed_tools": ["external.echo"],
+            },
+        )
     try:
         uvicorn.run(create_app(runtime=runtime), host="127.0.0.1", port=args.port, log_level="warning")
     finally:

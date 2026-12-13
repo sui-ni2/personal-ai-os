@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -158,6 +159,26 @@ class ProjectStateService:
                 os.link(temporary, target)
             except FileExistsError:
                 return
+            except OSError:
+                # Some filesystems cannot hard-link the snapshot. Serialize fallback publishers.
+                lock_path = target.with_name(f"{target.name}.lock")
+                for attempt in range(40):
+                    try:
+                        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                    except FileExistsError:
+                        if target.exists():
+                            return
+                        if attempt == 39:
+                            raise
+                        time.sleep(0.025)
+                    else:
+                        try:
+                            os.close(fd)
+                            if not target.exists():
+                                os.replace(temporary, target)
+                        finally:
+                            lock_path.unlink(missing_ok=True)
+                        break
         finally:
             temporary.unlink(missing_ok=True)
 

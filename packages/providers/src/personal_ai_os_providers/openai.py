@@ -55,11 +55,22 @@ class OpenAIAdapter:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
 
-    def _messages(self, messages: list[Message]) -> list[dict[str, str]]:
-        return [
-            {"role": message.role.value, "content": message.content}
-            for message in messages
-        ]
+    def _messages(self, messages: list[Message]) -> list[dict[str, Any]]:
+        formatted: list[dict[str, Any]] = []
+        for message in messages:
+            if not message.images:
+                formatted.append({"role": message.role.value, "content": message.content})
+                continue
+            parts: list[dict[str, Any]] = [{"type": "text", "text": message.content}]
+            for image in message.images:
+                parts.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{image.media_type};base64,{image.data_base64}"},
+                    }
+                )
+            formatted.append({"role": message.role.value, "content": parts})
+        return formatted
 
     async def request_tool(
         self, messages: list[Message], model: str, tool: ProviderTool
@@ -107,10 +118,19 @@ class OpenAIAdapter:
         for attempt in range(self._max_retries + 1):
             try:
                 async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(self._timeout_seconds), transport=self._transport
+                    timeout=httpx.Timeout(self._timeout_seconds),
+                    transport=self._transport,
+                    follow_redirects=False,
+                    trust_env=False,
                 ) as client:
                     response = await client.post(
                         self._endpoint, headers=self._headers(), json=payload
+                    )
+                if response.is_redirect:
+                    raise ProviderError(
+                        f"{self.provider_name} returned an unexpected redirect",
+                        code="unexpected_redirect",
+                        retryable=False,
                     )
                 if response.is_error:
                     raise error_for_status(self.provider_name, response.status_code)
@@ -187,11 +207,20 @@ class OpenAIAdapter:
             completed = False
             try:
                 async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(self._timeout_seconds), transport=self._transport
+                    timeout=httpx.Timeout(self._timeout_seconds),
+                    transport=self._transport,
+                    follow_redirects=False,
+                    trust_env=False,
                 ) as client:
                     async with client.stream(
                         "POST", self._endpoint, headers=self._headers(), json=payload
                     ) as response:
+                        if response.is_redirect:
+                            raise ProviderError(
+                                f"{self.provider_name} returned an unexpected redirect",
+                                code="unexpected_redirect",
+                                retryable=False,
+                            )
                         if response.is_error:
                             raise error_for_status(self.provider_name, response.status_code)
                         async for line in response.aiter_lines():
@@ -254,6 +283,45 @@ class OpenAIAdapter:
 
     def _validate(self, model: str) -> None:
         if not self._api_key:
+            raise ProviderNotConfigured(
+                f"{self.provider_name} is not configured on the server"
+            )
+        validate_model(model, self.models)
+
+
+class CompatibleAdapter(OpenAIAdapter):
+    """Generic OpenAI-compatible gateway (OneAPI, NewAPI, DeepSeek, OpenRouter, LM Studio)."""
+
+    id = "compatible"
+    provider_name = "Compatible Gateway"
+
+    def __init__(
+        self,
+        api_key: str | None,
+        models: tuple[str, ...],
+        timeout_seconds: float = 90,
+        max_retries: int = 2,
+        retry_base_seconds: float = 0.25,
+        *,
+        endpoint: str | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        super().__init__(
+            api_key,
+            models,
+            timeout_seconds,
+            max_retries,
+            retry_base_seconds,
+            endpoint=endpoint or "",
+            transport=transport,
+        )
+
+    @property
+    def configured(self) -> bool:
+        return bool(self._api_key and self._endpoint)
+
+    def _validate(self, model: str) -> None:
+        if not self.configured:
             raise ProviderNotConfigured(
                 f"{self.provider_name} is not configured on the server"
             )

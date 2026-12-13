@@ -6,7 +6,7 @@ import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   BookmarkPlus,
-  Check,
+  Archive,
   ChevronDown,
   ClipboardList,
   Lightbulb,
@@ -27,20 +27,21 @@ import { ActivityPanel } from "@/components/activity-panel";
 import { ModelSelector, type ProviderOption } from "@/components/model-selector";
 import { RichMessage } from "@/components/rich-message";
 import { ErrorState } from "@/components/ui-states";
-import { apiJson, type SseEvent, streamSse } from "@/lib/api";
+import { apiJson, notifyAuthRequired, requestHeaders, type SseEvent, streamSse } from "@/lib/api";
 import { useExperienceMode } from "@/lib/experience-mode";
 import { focusableSelector, trapFocus } from "@/lib/focus";
 
 type Project = { id: string; name: string; description: string };
 type Conversation = { id: string; title: string; provider: string; model: string; project_id?: string; created_at: string; updated_at: string };
 type PersistedMessage = { id: string; role: "user" | "assistant" | "system" | "tool"; content: string };
-type UiMessage = { id?: string; role: "user" | "assistant" | "system"; content: string };
+type UiMessage = { id?: string; provider?: string; model?: string; role: "user" | "assistant" | "system"; content: string };
 type ConversationDetail = { conversation: Conversation; messages: PersistedMessage[]; execution_events: SseEvent[] };
 type MCPConnector = { id: string; name: string; enabled: boolean; allowed_tools: string[]; connection_status: "disabled" | "configured" | "connected" | "error" };
 type RealtimeStatus = { configured: boolean; provider: "openai" | "compatible"; model: string; transcription_model: string; transport: "webrtc" };
 type LiveState = "idle" | "connecting" | "listening" | "error";
 type MemoryKind = "fact" | "preference" | "rule" | "project";
 type MemoryTarget = UiMessage & { index: number };
+type SaveNotice = { kind: "memory" | "outcome"; project: string };
 type RecoverySession = { session_id: string; recovery_version: number };
 type RecoveryInspection = { status: "clean" | "possibly_interrupted" | "recovery_available" | "insufficient_evidence" };
 type SendScope = {
@@ -96,7 +97,12 @@ export function ChatWorkspace() {
   const [memoryTarget, setMemoryTarget] = useState<MemoryTarget>();
   const [memoryKind, setMemoryKind] = useState<MemoryKind>("fact");
   const [memoryText, setMemoryText] = useState("");
-  const [memoryState, setMemoryState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const [memoryState, setMemoryState] = useState<"idle" | "saving" | "error">("idle");
+  const [saveNotice, setSaveNotice] = useState<SaveNotice>();
+  const [savingOutcome, setSavingOutcome] = useState<string>();
+  const [savedOutcomes, setSavedOutcomes] = useState<Set<string>>(() => new Set());
+  const [outcomeError, setOutcomeError] = useState("");
+  const memoryTargetRef = useRef<MemoryTarget | undefined>(undefined);
   const [recoveryNotice, setRecoveryNotice] = useState("");
   const [sendScope, setSendScope] = useState<SendScope>();
   const conversationRef = useRef<HTMLDivElement>(null);
@@ -157,15 +163,20 @@ export function ChatWorkspace() {
         setConversations(conversationData.items);
         setConnectors(connectorData.items);
         setRealtime(realtimeData);
-        const requestedProject = params.get("project");
-        if (requestedProject && projectData.items.some((item) => item.id === requestedProject)) setProject(requestedProject);
+        const candidate = params.get("project");
+        const requestedProject = projectData.items.some((item) => item.id === candidate) ? candidate : null;
+        if (requestedProject) setProject(requestedProject);
         if (params.get("new") === "1") {
           window.localStorage.removeItem(ACTIVE_CONVERSATION_KEY);
           return;
         }
         const savedId = window.localStorage.getItem(ACTIVE_CONVERSATION_KEY);
-        if (savedId) {
-          try { await openConversation(savedId); } catch { window.localStorage.removeItem(ACTIVE_CONVERSATION_KEY); }
+        const savedConversation = conversationData.items.find((item) => item.id === savedId);
+        const nextId = requestedProject
+          ? (savedConversation?.project_id === requestedProject ? savedId : conversationData.items.find((item) => item.project_id === requestedProject)?.id)
+          : savedId;
+        if (nextId) {
+          try { await openConversation(nextId); } catch { window.localStorage.removeItem(ACTIVE_CONVERSATION_KEY); }
         }
       })
       .catch(() => {
@@ -200,12 +211,16 @@ export function ChatWorkspace() {
 
     const closeSession = () => {
       if (!session) return;
-      void fetch(`/api/projects/${encodeURIComponent(project)}/recovery/sessions/${encodeURIComponent(session.session_id)}/close`, {
+      const closing = session;
+      session = null;
+      const path = `/api/projects/${encodeURIComponent(project)}/recovery/sessions/${encodeURIComponent(closing.session_id)}/close`;
+      void fetch(path, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expected_version: session.recovery_version }),
+        headers: requestHeaders("POST"),
+        credentials: "same-origin",
+        body: JSON.stringify({ expected_version: closing.recovery_version }),
         keepalive: true,
-      });
+      }).then((response) => notifyAuthRequired(path, response.status)).catch(() => { /* A later recovery review can inspect the persisted checkpoint. */ });
     };
 
     async function beginRecoverySession() {
@@ -217,7 +232,11 @@ export function ChatWorkspace() {
           return;
         }
         const started = await apiJson<RecoverySession>(`/api/projects/${encodeURIComponent(project)}/recovery/sessions`, { method: "POST" });
-        session = started;
+        if (cancelled) {
+          session = started;
+          closeSession();
+          return;
+        }
         const checkpoint = await apiJson<RecoverySession>(
           `/api/projects/${encodeURIComponent(project)}/recovery/sessions/${encodeURIComponent(started.session_id)}/checkpoint`,
           { method: "POST", body: JSON.stringify({ expected_version: started.recovery_version }) },
@@ -265,6 +284,7 @@ export function ChatWorkspace() {
   const providerReady = Boolean(selectedProvider?.configured);
   const activeConversation = useMemo(() => conversations.find((item) => item.id === conversationId), [conversationId, conversations]);
   const title = activeConversation?.title || "New conversation";
+  const projectNameById = useMemo(() => new Map(projects.map((item) => [item.id, item.name])), [projects]);
 
   function selectConnector(id: string) {
     setConnectorId(id);
@@ -351,7 +371,11 @@ export function ChatWorkspace() {
         }
         if (item.type === "message") {
           const delta = String(item.payload.delta || "");
-          setMessages((current) => current.map((message, index) => index === current.length - 1 ? { ...message, content: message.content + delta } : message));
+          const responseProvider = typeof item.payload.provider === "string" ? item.payload.provider : undefined;
+          const responseModel = typeof item.payload.model === "string" ? item.payload.model : undefined;
+          setMessages((current) => current.map((message, index) => index === current.length - 1 ? {
+            ...message, provider: responseProvider ?? message.provider, model: responseModel ?? message.model, content: message.content + delta,
+          } : message));
         }
         if (item.type === "error") {
           const content = item.payload.code === "budget_hard_limit"
@@ -430,7 +454,7 @@ export function ChatWorkspace() {
     }
     if (!window.isSecureContext) {
       setLiveState("error");
-      setLiveMessage("GPT Live needs a secure HTTPS connection on a phone. Reopen this app from its HTTPS address, then try again.");
+      setLiveMessage("GPT Live needs a secure HTTPS connection on this device. Reopen this app from its HTTPS address, then try again.");
       return;
     }
     if (!navigator.mediaDevices?.getUserMedia) {
@@ -520,8 +544,12 @@ export function ChatWorkspace() {
       await pc.setLocalDescription(offer);
       const params = new URLSearchParams({ project_id: project });
       if (activeId) params.set("conversation_id", activeId);
-      const response = await fetch(`/api/realtime/session?${params}`, { method: "POST", body: offer.sdp, headers: { "Content-Type": "application/sdp" } });
-      if (!response.ok) throw new Error(`Live session failed (${response.status})`);
+      const path = `/api/realtime/session?${params}`;
+      const response = await fetch(path, { method: "POST", body: offer.sdp, credentials: "same-origin", headers: requestHeaders("POST", { "Content-Type": "application/sdp" }) });
+      if (!response.ok) {
+        notifyAuthRequired(path, response.status);
+        throw new Error(`Live session failed (${response.status})`);
+      }
       await pc.setRemoteDescription({ type: "answer", sdp: await response.text() });
     } catch (error) {
       stopLive(false);
@@ -538,13 +566,16 @@ export function ChatWorkspace() {
 
   function openMemoryDialog(message: UiMessage, index: number, trigger: HTMLElement) {
     memoryReturnFocusRef.current = trigger;
-    setMemoryTarget({ ...message, index });
+    const target = { ...message, index };
+    memoryTargetRef.current = target;
+    setMemoryTarget(target);
     setMemoryText(message.content.trim());
     setMemoryKind(message.role === "user" ? "preference" : "fact");
     setMemoryState("idle");
   }
 
   function closeMemoryDialog() {
+    memoryTargetRef.current = undefined;
     setMemoryTarget(undefined);
     setMemoryText("");
     setMemoryState("idle");
@@ -572,14 +603,50 @@ export function ChatWorkspace() {
           project_id: project,
         }),
       });
-      setMemoryState("saved");
+      setSaveNotice({ kind: "memory", project });
+      if (memoryTargetRef.current === memoryTarget) closeMemoryDialog();
     } catch {
-      setMemoryState("error");
+      if (memoryTargetRef.current === memoryTarget) setMemoryState("error");
+    }
+  }
+
+  function outcomeKey(message: UiMessage, index: number) {
+    return `${conversationId}#${message.id || `turn:${index + 1}`}`;
+  }
+
+  async function saveOutcome(message: UiMessage, index: number) {
+    if (!conversationId || running || savingOutcome || !message.content.trim()) return;
+    const key = outcomeKey(message, index);
+    if (savedOutcomes.has(key)) return;
+    setSavingOutcome(key);
+    setOutcomeError("");
+    setSaveNotice(undefined);
+    const outcomeTitle = message.content.trim().split(/\r?\n/, 1)[0].slice(0, 120);
+    try {
+      await apiJson("/api/repository/artifacts", {
+        method: "POST",
+        body: JSON.stringify({
+          kind: "note", title: outcomeTitle, locator: `conversation:${key}`, project_id: project,
+          metadata: {
+            source: "chat_assistant_outcome", conversation_id: conversationId,
+            provider: message.provider ?? activeConversation?.provider,
+            model: message.model ?? activeConversation?.model,
+            excerpt: message.content.slice(0, 1200),
+          },
+        }),
+      });
+      setSavedOutcomes((current) => new Set(current).add(key));
+      setSaveNotice({ kind: "outcome", project });
+    } catch {
+      setOutcomeError("Outcome save could not be confirmed. Check Outcomes before retrying.");
+    } finally {
+      setSavingOutcome(undefined);
     }
   }
 
   function handleMemoryDialogKeyDown(event: React.KeyboardEvent<HTMLElement>) {
     if (event.key === "Escape") {
+      event.preventDefault();
       closeMemoryDialog();
       return;
     }
@@ -605,7 +672,7 @@ export function ChatWorkspace() {
       </div>
       <div className="scrollbar-subtle max-h-[calc(100vh-180px)] space-y-1.5 overflow-y-auto pr-1">
         {conversations.length === 0 && <p className="rounded-control bg-surface-subtle/55 px-3 py-4 text-sm leading-6 text-text-secondary">No conversations yet.</p>}
-        {conversations.map((item) => <button key={item.id} className={`w-full rounded-control px-3 py-3 text-left ${item.id === conversationId ? "bg-accent-soft" : "hover:bg-surface-subtle"}`} onClick={() => void openConversation(item.id)} disabled={running || loadingConversation} aria-current={item.id === conversationId ? "true" : undefined}><span className="block truncate text-sm font-medium">{item.title}</span><span className="mt-1 block truncate text-xs text-text-tertiary">{item.project_id || "general"} · {new Date(item.updated_at).toLocaleDateString()}</span></button>)}
+        {conversations.map((item) => <button key={item.id} className={`min-h-11 w-full rounded-control px-3 py-3 text-left ${item.id === conversationId ? "bg-accent-soft" : "hover:bg-surface-subtle"}`} onClick={() => void openConversation(item.id)} disabled={running || loadingConversation} aria-current={item.id === conversationId ? "true" : undefined}><span className="block truncate text-sm font-medium">{item.title}</span><span className="mt-1 block truncate text-xs text-text-tertiary">{projectNameById.get(item.project_id ?? "general") ?? item.project_id ?? "General"} · {new Date(item.updated_at).toLocaleDateString()}</span></button>)}
       </div>
     </div>
   );
@@ -623,12 +690,12 @@ export function ChatWorkspace() {
           <button ref={historyTriggerRef} className="icon-button" onClick={() => setHistoryOpen(true)} aria-label="Open conversation history"><MoreHorizontal aria-hidden size={21} /></button>
         </header>
 
-        <div className="grid min-h-[104px] grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] items-center gap-2 border-b border-line px-3 py-2 sm:flex sm:min-h-[52px] sm:gap-1 sm:py-1.5">
-          <label className="min-w-0 sm:shrink-0"><span className="sr-only">Project context</span><select className="h-10 w-full rounded-full bg-surface-subtle px-3 text-xs font-medium outline-none sm:max-w-28" value={project} disabled={Boolean(conversationId)} onChange={(event) => setProject(event.target.value)}>{projects.length === 0 ? <option value="general">General</option> : projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+        <div className="grid min-h-[104px] grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] items-center gap-2 border-b border-line px-3 py-2 sm:flex sm:flex-wrap sm:min-h-[52px] sm:gap-1 sm:py-1.5">
+          <label className="min-w-0 sm:shrink-0"><span className="sr-only">Project context</span><select className="min-h-11 w-full rounded-full border border-line bg-surface-subtle px-3 text-xs font-medium text-text-primary sm:w-auto sm:max-w-[clamp(9rem,18vw,15rem)]" title={projectNameById.get(project)} value={project} disabled={Boolean(conversationId)} onChange={(event) => setProject(event.target.value)}>{projects.length === 0 ? <option value="general">General</option> : projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <div className="min-w-0 [&>div>button]:w-full sm:shrink-0 sm:scale-[0.92] sm:origin-left"><ModelSelector providers={providers} provider={provider} model={model} onChange={(nextProvider, nextModel) => { setProvider(nextProvider); setModel(nextModel); }} /></div>
           <div className="col-span-2 grid grid-cols-2 rounded-full bg-surface-subtle p-1 sm:ml-auto sm:flex sm:shrink-0" role="group" aria-label="Conversation mode">
-            <button onClick={() => changeMode("text")} className={`flex h-10 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium ${mode === "text" ? "bg-surface-elevated shadow-soft" : "text-text-secondary"}`} aria-pressed={mode === "text"}><MessageCircle aria-hidden size={14} />Text</button>
-            <button onClick={() => changeMode("live")} className={`flex h-10 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium ${mode === "live" ? "bg-surface-elevated shadow-soft" : "text-text-secondary"}`} aria-pressed={mode === "live"}><Mic2 aria-hidden size={14} />Live</button>
+            <button onClick={() => changeMode("text")} className={`flex min-h-11 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium ${mode === "text" ? "bg-surface-elevated shadow-soft" : "text-text-secondary"}`} aria-pressed={mode === "text"}><MessageCircle aria-hidden size={14} />Text</button>
+            <button onClick={() => changeMode("live")} className={`flex min-h-11 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium ${mode === "live" ? "bg-surface-elevated shadow-soft" : "text-text-secondary"}`} aria-pressed={mode === "live"}><Mic2 aria-hidden size={14} />Live</button>
           </div>
         </div>
 
@@ -642,9 +709,9 @@ export function ChatWorkspace() {
                 {!loadingConversation && messages.length === 0 && (
                   <div className="mx-auto flex min-h-[520px] max-w-lg flex-col justify-start pt-32 sm:min-h-[560px] sm:justify-center sm:pt-0">
                     <div className="relative mx-auto h-28 w-40 overflow-hidden rounded-[28px]">
-                      <Image src="/assets/personal-ai-flow.png" alt="" fill sizes="160px" className="scale-[1.18] object-cover" />
+                      <Image src="/assets/personal-ai-flow.png" alt="" fill sizes="160px" className="editorial-art scale-[1.18] object-cover" />
                     </div>
-                    <h2 className="mt-7 text-center text-[28px] font-medium leading-tight tracking-[-0.035em]">What should we work on?</h2>
+                    <h2 className="mt-7 text-center font-serif text-[28px] font-normal leading-tight tracking-[-0.025em] text-text-primary">What should we work on?</h2>
                     <p className="mt-3 hidden text-center text-sm leading-6 text-text-secondary sm:block">Start with a question, a plan, or something you want to understand.</p>
                     <div className="mt-7 divide-y divide-line border-y border-line">
                       {starterPrompts.map(({ label, prompt, Icon }) => <button key={label} type="button" className="group flex min-h-14 w-full items-center gap-3 text-left text-sm" onClick={() => setInput(prompt)}><Icon aria-hidden className="shrink-0 text-accent-hover" size={18} strokeWidth={1.7} /><span className="flex-1">{label}</span><ArrowLeft aria-hidden className="rotate-180 text-text-tertiary transition-transform group-hover:translate-x-1" size={16} /></button>)}
@@ -654,7 +721,7 @@ export function ChatWorkspace() {
                 <div className="space-y-8">
                   {messages.map((message, index) => message.role === "user" ? (
                     <div key={message.id || index} className="ml-auto max-w-[88%] sm:max-w-[78%]">
-                      <article className="rounded-card bg-accent-soft px-4 py-3 text-sm leading-7"><RichMessage content={message.content} /></article>
+                      <article className="rounded-[20px] bg-surface-subtle px-4 py-3 text-sm leading-7 text-text-primary"><RichMessage content={message.content} /></article>
                       {message.content && conversationId && !running && <button type="button" className="mt-1 inline-flex min-h-11 items-center gap-1.5 rounded-control px-2 text-xs font-medium text-text-tertiary hover:bg-surface-subtle hover:text-text-primary" onClick={(event) => openMemoryDialog(message, index, event.currentTarget)}><BookmarkPlus aria-hidden size={14} />Save to Memory</button>}
                     </div>
                   ) : message.role === "system" ? (
@@ -664,46 +731,53 @@ export function ChatWorkspace() {
                       <Sparkles aria-hidden className="mt-2 text-accent" size={17} />
                       <div className="min-w-0">
                         {message.content ? <RichMessage content={message.content} /> : <span className="mt-2 text-sm text-text-tertiary">Responding…</span>}
-                        {message.content && conversationId && !running && <button type="button" className="mt-1 inline-flex min-h-11 items-center gap-1.5 rounded-control px-2 text-xs font-medium text-text-tertiary hover:bg-surface-subtle hover:text-text-primary" onClick={(event) => openMemoryDialog(message, index, event.currentTarget)}><BookmarkPlus aria-hidden size={14} />Save to Memory</button>}
+                        {message.content && conversationId && !running && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            <button type="button" className="button-quiet px-2 text-xs" onClick={(event) => openMemoryDialog(message, index, event.currentTarget)}><BookmarkPlus aria-hidden size={14} />Save to Memory</button>
+                            <button type="button" className="button-quiet px-2 text-xs" disabled={Boolean(savingOutcome) || savedOutcomes.has(outcomeKey(message, index))} onClick={() => void saveOutcome(message, index)}><Archive aria-hidden size={14} />{savedOutcomes.has(outcomeKey(message, index)) ? "Outcome saved" : savingOutcome === outcomeKey(message, index) ? "Saving outcome…" : "Save Outcome"}</button>
+                          </div>
+                        )}
                       </div>
                     </article>
                   ))}
                 </div>
               </div>
             </div>
-            <ActivityPanel trace={trace} />
-            <form onSubmit={submit} className="bg-surface px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 sm:px-5 sm:pb-5">
+            <ActivityPanel trace={trace} running={running} />
+            <form onSubmit={submit} className="max-h-[52dvh] shrink-0 overflow-y-auto bg-surface px-3 pb-[max(12px,env(safe-area-inset-bottom))] pt-3 sm:px-5 sm:pb-5">
+              {saveNotice && <p role="status" className="mx-auto flex max-w-[780px] flex-wrap items-center gap-x-2 text-sm text-text-secondary">{saveNotice.kind === "memory" ? "Memory saved for this project." : "Saved to project outcomes."}<Link className="button-quiet px-2 underline" href={`${saveNotice.kind === "memory" ? "/memory" : "/repository"}?project=${encodeURIComponent(saveNotice.project)}`}>{saveNotice.kind === "memory" ? "View in Memory" : "View in Outcomes"}</Link></p>}
+              {outcomeError && <p role="alert" className="mx-auto max-w-[780px] text-sm text-danger">{outcomeError}</p>}
               {sendScope && <details className="mx-auto mb-2 max-w-[780px] rounded-control border border-line bg-surface-subtle px-3 py-2 text-xs text-text-secondary"><summary className="cursor-pointer font-medium text-text-primary">What left this workspace for the last request</summary><dl className="mt-2 grid gap-1 sm:grid-cols-2"><div><dt className="text-text-tertiary">AI service</dt><dd>{sendScope.provider} / {sendScope.model}</dd></div><div><dt className="text-text-tertiary">Project</dt><dd>{sendScope.project_id}</dd></div><div><dt className="text-text-tertiary">Context</dt><dd>{sendScope.context_categories.join(", ")}</dd></div><div><dt className="text-text-tertiary">Approximate size</dt><dd>{sendScope.approximate_context_tokens} tokens · {sendScope.context_precision.toLowerCase()}</dd></div><div><dt className="text-text-tertiary">Reviewed memory</dt><dd>{sendScope.reviewed_memory_ids.length} references</dd></div><div><dt className="text-text-tertiary">Secrets</dt><dd>Not included</dd></div></dl></details>}
               {useMcp && <div className="mx-auto mb-2 grid max-w-[780px] gap-2 rounded-control bg-surface-subtle p-2 sm:grid-cols-2"><label className="text-xs font-medium text-text-secondary">Connector<select className="field mt-1 w-full" value={connectorId} onChange={(event) => selectConnector(event.target.value)}><option value="local-reference">Built-in reference</option>{connectors.filter((item) => item.enabled).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.connection_status}</option>)}</select></label><label className="text-xs font-medium text-text-secondary">Tool<select className="field mt-1 w-full" value={toolName} onChange={(event) => setToolName(event.target.value)}>{(connectorId === "local-reference" ? ["system.echo"] : selectedConnector?.allowed_tools || []).map((item) => <option key={item} value={item}>{item}</option>)}</select></label></div>}
               {experienceMode === "advanced" && <label className="mx-auto mb-2 flex max-w-[780px] items-center gap-2 px-2 text-xs text-text-secondary"><input type="checkbox" className="size-4" checked={allowFallback} onChange={(event) => setAllowFallback(event.target.checked)} aria-label="Allow one policy-approved fallback" />Allow one policy-approved fallback for this request. The same scoped context is used; provider sessions and tool approvals are never copied.</label>}
               {providers.length > 0 && !providerReady && <div className="mx-auto mb-2 flex max-w-[780px] items-center justify-between gap-3 rounded-control bg-warning/10 px-3 py-2 text-xs text-warning"><span>{selectedProvider?.id === "anthropic" ? "Anthropic" : "OpenAI"} needs a server-side credential before messages can be sent.</span><Link href="/settings#models-settings" className="shrink-0 font-medium underline underline-offset-2">Open Settings</Link></div>}
               <div className="mx-auto max-w-[780px] rounded-[22px] border border-line-strong bg-surface-elevated p-2 shadow-composer focus-within:border-accent">
-                <textarea className="scrollbar-subtle max-h-40 min-h-[48px] w-full resize-none bg-transparent px-2 py-2 text-[15px] leading-6 outline-none placeholder:text-text-tertiary" placeholder="Ask anything…" aria-label="Message" value={input} rows={1} onChange={(event) => setInput(event.target.value)} />
-                <div className="flex items-center gap-1"><button type="button" className="icon-button" disabled title="Attachments are planned" aria-label="Attach a file (planned)"><Paperclip aria-hidden size={18} /></button>{experienceMode === "advanced" && <button type="button" className={`icon-button ${useMcp ? "bg-accent-soft text-accent" : ""}`} onClick={() => setUseMcp((current) => !current)} aria-pressed={useMcp} aria-label="Use an advanced tool"><Wrench aria-hidden size={18} /></button>}<button className="button-primary ml-auto size-10 min-h-10 px-0" aria-label={running ? "Sending message" : "Send message"} disabled={!input.trim() || !model || !providerReady || running || (useMcp && !toolName)}><Send aria-hidden size={17} /></button></div>
+                <textarea className="scrollbar-subtle max-h-40 min-h-[48px] w-full resize-none bg-transparent px-2 py-2 text-[15px] leading-6 outline-none placeholder:text-placeholder" placeholder="Ask anything…" aria-label="Message" value={input} rows={1} onChange={(event) => setInput(event.target.value)} />
+                <div className="flex items-center gap-1"><button type="button" className="icon-button" disabled title="Attachments are planned" aria-label="Attach a file (planned)"><Paperclip aria-hidden size={18} /></button>{experienceMode === "advanced" && <button type="button" className={`icon-button ${useMcp ? "bg-accent-soft text-accent" : ""}`} onClick={() => setUseMcp((current) => !current)} aria-pressed={useMcp} aria-label="Use an advanced tool"><Wrench aria-hidden size={18} /></button>}<button className="button-primary ml-auto size-11 min-h-11 px-0" aria-label={running ? "Sending message" : "Send message"} disabled={!input.trim() || !model || !providerReady || running || (useMcp && !toolName)}><Send aria-hidden size={17} /></button></div>
               </div>
             </form>
           </>
         ) : (
           <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden px-6 pb-[max(28px,env(safe-area-inset-bottom))] text-center">
-            <div className={`relative grid size-52 place-items-center overflow-hidden rounded-full transition duration-500 ${liveState === "listening" ? "scale-105 shadow-composer" : ""}`}><img src="/assets/personal-ai-flow.png" alt="" className="absolute inset-0 h-full w-full scale-[1.8] object-cover" /><span className={`relative grid size-20 place-items-center rounded-full bg-surface-elevated/90 text-accent-hover shadow-soft ${liveState === "listening" ? "animate-pulse" : ""}`}><Mic2 aria-hidden size={30} strokeWidth={1.6} /></span></div>
-            <h2 className="mt-8 text-[28px] font-medium tracking-[-0.035em]">{liveState === "listening" ? "I’m listening" : liveState === "connecting" ? "Connecting…" : "Talk it through"}</h2>
-            <p className={`mt-3 max-w-md text-sm leading-6 ${liveState === "error" ? "text-danger" : "text-text-secondary"}`}>{realtime && !realtime.configured && liveState === "idle" ? "GPT Live needs a server-side Realtime credential before this phone can start a voice conversation." : liveMessage}</p>
+            <div className={`relative grid size-52 place-items-center overflow-hidden rounded-full transition duration-500 ${liveState === "listening" ? "scale-105 shadow-composer" : ""}`}><img src="/assets/personal-ai-flow.png" alt="" className="editorial-art absolute inset-0 h-full w-full scale-[1.8] object-cover" /><span className={`relative grid size-20 place-items-center rounded-full bg-surface-elevated/90 text-accent-hover shadow-soft ${liveState === "listening" ? "animate-pulse" : ""}`}><Mic2 aria-hidden size={30} strokeWidth={1.6} /></span></div>
+            <h2 className="mt-8 font-serif text-[28px] font-normal tracking-[-0.025em] text-text-primary">{liveState === "listening" ? "I’m listening" : liveState === "connecting" ? "Connecting…" : "Talk it through"}</h2>
+            <p className={`mt-3 max-w-md text-sm leading-6 ${liveState === "error" ? "text-danger" : "text-text-secondary"}`}>{realtime && !realtime.configured && liveState === "idle" ? "GPT Live needs a server-side Realtime credential before this device can start a voice conversation." : liveMessage}</p>
             {liveCaption && <p className="mt-5 max-w-lg rounded-card bg-surface/75 px-4 py-3 text-sm leading-6 text-text-primary">{liveCaption}</p>}
             {liveSaveWarning && <p className="mt-3 max-w-md text-xs leading-5 text-warning">{liveSaveWarning}</p>}
             {livePlaybackBlocked && <button type="button" className="button-secondary mt-4" onClick={() => void resumeLiveAudio()}>Resume audio</button>}
             <p className="mt-4 text-xs text-text-tertiary">{realtime?.model || "Realtime model"} · WebRTC · {project}</p>
             <p className="mt-2 max-w-md text-[11px] leading-5 text-text-tertiary">Completed Live transcripts stay in this conversation and can create its short title. They are not added to Memory automatically.</p>
-            {liveState === "listening" || liveState === "connecting" ? <button onClick={() => stopLive()} className="mt-8 inline-flex size-16 items-center justify-center rounded-full bg-text-primary text-surface-elevated shadow-composer" aria-label="End live conversation"><Square aria-hidden size={21} fill="currentColor" /></button> : realtime && !realtime.configured ? <Link href="/settings#mobile-settings" className="mt-8 inline-flex min-h-14 items-center justify-center gap-2 rounded-full bg-text-primary px-7 text-sm font-medium text-surface-elevated shadow-composer"><Wrench aria-hidden size={18} />Configure GPT Live</Link> : <button onClick={() => void startLive()} className="mt-8 inline-flex min-h-14 items-center justify-center gap-2 rounded-full bg-text-primary px-7 text-sm font-medium text-surface-elevated shadow-composer" disabled={!realtime}><Mic2 aria-hidden size={18} />{realtime ? "Start GPT Live" : "Checking GPT Live…"}</button>}
+            {liveState === "listening" || liveState === "connecting" ? <button onClick={() => stopLive()} className="mt-8 inline-flex size-16 items-center justify-center rounded-full bg-ink text-ink-foreground shadow-composer transition-colors hover:bg-ink-hover" aria-label="End live conversation"><Square aria-hidden size={21} fill="currentColor" /></button> : realtime && !realtime.configured ? <Link href="/settings#mobile-settings" className="mt-8 inline-flex min-h-14 items-center justify-center gap-2 rounded-full bg-ink px-7 text-sm font-medium text-ink-foreground shadow-composer transition-colors hover:bg-ink-hover"><Wrench aria-hidden size={18} />Configure GPT Live</Link> : <button onClick={() => void startLive()} className="mt-8 inline-flex min-h-14 items-center justify-center gap-2 rounded-full bg-ink px-7 text-sm font-medium text-ink-foreground shadow-composer transition-colors hover:bg-ink-hover" disabled={!realtime}><Mic2 aria-hidden size={18} />{realtime ? "Start GPT Live" : "Checking GPT Live…"}</button>}
           </div>
         )}
       </section>
 
-      {historyOpen && <div className="fixed inset-0 z-50"><button className="absolute inset-0 bg-text-primary/20" onClick={closeHistory} aria-label="Close conversation history" /><aside ref={historyDialogRef} role="dialog" aria-modal="true" aria-label="Conversation history" className="absolute inset-y-0 right-0 w-[min(340px,90vw)] border-l border-line bg-surface-elevated p-4 shadow-composer" onKeyDown={handleHistoryKeys}><div className="mb-4 flex items-center justify-between"><h2 className="text-lg font-medium">Conversations</h2><button className="icon-button" onClick={closeHistory} aria-label="Close conversation history"><X aria-hidden size={20} /></button></div>{history}</aside></div>}
+      {historyOpen && <div className="fixed inset-0 z-50"><button className="absolute inset-0 bg-scrim" onClick={closeHistory} aria-label="Close conversation history" /><aside ref={historyDialogRef} role="dialog" aria-modal="true" aria-label="Conversation history" className="absolute inset-y-0 right-0 w-[min(340px,90vw)] border-l border-line bg-surface-elevated p-4 shadow-composer" onKeyDown={handleHistoryKeys}><div className="mb-4 flex items-center justify-between"><h2 className="text-lg font-medium">Conversations</h2><button className="icon-button" onClick={closeHistory} aria-label="Close conversation history"><X aria-hidden size={20} /></button></div>{history}</aside></div>}
 
       {memoryTarget && (
         <div className="fixed inset-0 z-[60] flex items-end justify-center md:items-center md:p-6">
-          <button className="absolute inset-0 bg-text-primary/25" onClick={closeMemoryDialog} aria-label="Close save to memory" />
-          <section ref={memoryDialogRef} role="dialog" aria-modal="true" aria-labelledby="save-memory-title" className="relative w-full rounded-t-[28px] border border-line bg-surface-elevated px-5 pb-[max(24px,env(safe-area-inset-bottom))] pt-4 shadow-composer md:max-w-lg md:rounded-card md:p-6" onKeyDown={handleMemoryDialogKeyDown}>
+          <button className="absolute inset-0 bg-scrim" onClick={closeMemoryDialog} aria-label="Close save to memory" />
+          <section ref={memoryDialogRef} role="dialog" aria-modal="true" aria-labelledby="save-memory-title" className="relative max-h-[90dvh] w-full overflow-y-auto rounded-t-[28px] border border-line bg-surface-elevated px-5 pb-[max(24px,env(safe-area-inset-bottom))] pt-4 shadow-composer md:max-w-lg md:rounded-card md:p-6" onKeyDown={handleMemoryDialogKeyDown}>
             <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line-strong md:hidden" aria-hidden />
             <div className="flex items-start justify-between gap-4">
               <div><p className="eyebrow">Long-term memory</p><h2 id="save-memory-title" className="mt-1 text-xl font-medium tracking-[-0.02em]">Save what matters</h2></div>
@@ -713,13 +787,13 @@ export function ChatWorkspace() {
             <div className="scrollbar-subtle mt-5 flex gap-2 overflow-x-auto pb-1" role="group" aria-label="Memory type">
               {(["fact", "preference", "rule", "project"] as MemoryKind[]).map((item) => <button key={item} type="button" className={`chip min-h-11 shrink-0 capitalize ${memoryKind === item ? "bg-accent-soft text-accent-hover" : ""}`} aria-pressed={memoryKind === item} onClick={() => setMemoryKind(item)}>{item}</button>)}
             </div>
-            <label className="mt-4 block text-xs font-medium text-text-secondary">Memory note<textarea className="textarea-field mt-2 min-h-36 w-full resize-y text-[15px] leading-6" value={memoryText} onChange={(event) => { setMemoryText(event.target.value); if (memoryState !== "idle") setMemoryState("idle"); }} /></label>
+            <label className="mt-4 block text-xs font-medium text-text-secondary">Memory note<textarea className="textarea-field mt-2 min-h-36 w-full resize-y text-[15px] leading-6" value={memoryText} onChange={(event) => { setMemoryText(event.target.value); if (memoryState === "error") setMemoryState("idle"); }} /></label>
             <p className="mt-2 text-xs text-text-tertiary">Project: {projects.find((item) => item.id === project)?.name || project} · Source: this conversation</p>
             {memoryState === "error" && <p className="mt-3 text-sm text-danger" role="alert">This note could not be saved. Check the local API and try again.</p>}
-            <p className="sr-only" role="status" aria-live="polite">{memoryState === "saved" ? "Memory saved." : memoryState === "saving" ? "Saving memory." : ""}</p>
+            <p className="sr-only" role="status" aria-live="polite">{memoryState === "saving" ? "Saving memory." : ""}</p>
             <div className="mt-5 flex gap-3">
               <button type="button" className="button-secondary flex-1" onClick={closeMemoryDialog}>Cancel</button>
-              <button type="button" className="button-primary flex-1" onClick={() => void saveMemory()} disabled={!memoryText.trim() || memoryState === "saving" || memoryState === "saved"}>{memoryState === "saved" ? <><Check aria-hidden size={17} />Saved</> : memoryState === "saving" ? "Saving…" : "Save memory"}</button>
+              <button type="button" className="button-primary flex-1" onClick={() => void saveMemory()} disabled={!memoryText.trim() || memoryState === "saving"}>{memoryState === "saving" ? "Saving…" : "Save memory"}</button>
             </div>
           </section>
         </div>

@@ -215,7 +215,7 @@ async def realtime_session(
         },
     }
     try:
-        async with httpx.AsyncClient(timeout=30) as client:
+        async with httpx.AsyncClient(timeout=30, follow_redirects=False, trust_env=False) as client:
             upstream = await client.post(
                 runtime.settings.realtime_endpoint,
                 headers={
@@ -228,6 +228,11 @@ async def realtime_session(
             )
     except httpx.HTTPError as exc:
         raise HTTPException(status_code=502, detail="GPT Live connection failed") from exc
+    if upstream.is_redirect:
+        raise HTTPException(
+            status_code=502,
+            detail="GPT Live upstream returned an unexpected redirect",
+        )
     if upstream.is_error:
         raise HTTPException(
             status_code=upstream.status_code,
@@ -551,10 +556,11 @@ def resolve_memory_conflict(
 
 
 @router.get("/repository/artifacts")
-def list_artifacts(request: Request) -> dict[str, object]:
+def list_artifacts(request: Request, project_id: str | None = None) -> dict[str, object]:
     return {
         "items": [
-            item.model_dump(mode="json") for item in runtime_from(request).database.list_artifacts()
+            item.model_dump(mode="json")
+            for item in runtime_from(request).database.list_artifacts(project_id=project_id or None)
         ]
     }
 
@@ -571,11 +577,13 @@ def create_artifact(payload: ArtifactCreate, request: Request) -> dict[str, obje
 
 
 @router.get("/repository/timeline")
-def repository_timeline(request: Request) -> dict[str, object]:
+def repository_timeline(request: Request, project_id: str | None = None) -> dict[str, object]:
     return {
         "items": [
             item.model_dump(mode="json")
-            for item in runtime_from(request).database.list_repository_events()
+            for item in runtime_from(request).database.list_repository_events(
+                project_id=project_id or None
+            )
         ]
     }
 

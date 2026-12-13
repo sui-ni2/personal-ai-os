@@ -1,17 +1,34 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, RefreshCw, ShieldCheck, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AlertTriangle, Clock3, FileText, HelpCircle, RefreshCw, ShieldCheck, X } from "lucide-react";
 import { apiJson } from "@/lib/api";
 
-type EvidenceLabel =
+export type EvidenceLabel =
   | "RECORDED"
   | "WORKFLOW_POSITION"
   | "NEEDS_CONFIRMATION"
   | "CONFLICT"
   | "INSUFFICIENT_EVIDENCE";
 
+export type VerificationStatus = "VERIFIED" | "REPORTED" | "UNKNOWN" | "STALE" | "CONTRADICTED";
+export const verificationStatuses: VerificationStatus[] = ["VERIFIED", "REPORTED", "UNKNOWN", "STALE", "CONTRADICTED"];
+
+const verificationMeta = {
+  VERIFIED: { className: "badge-verified", Icon: ShieldCheck },
+  REPORTED: { className: "badge-reported", Icon: FileText },
+  UNKNOWN: { className: "badge-unknown", Icon: HelpCircle },
+  STALE: { className: "badge-stale", Icon: Clock3 },
+  CONTRADICTED: { className: "badge-contradicted", Icon: AlertTriangle },
+} as const;
+
+export function VerificationBadge({ status }: { status: VerificationStatus }) {
+  const { className, Icon } = verificationMeta[status];
+  return <span className={`verification-badge ${className}`}><Icon aria-hidden size={13} />{status}</span>;
+}
+
 type EvidenceRecord = {
+  verification_status?: VerificationStatus;
   evidence_label: EvidenceLabel;
   reason_code: string;
   review_required: boolean;
@@ -46,13 +63,13 @@ type ExecutionRecord = EvidenceRecord & {
   updated_at: string;
 };
 
-type ReconciliationPreview = {
+export type ReconciliationPreview = {
   project_id: string;
   read_at: string;
   state_fingerprint: string;
   evidence_scope: "PERSISTED_METADATA_ONLY";
   counts: { states: number; workflows: number; executions: number };
-  summary: { by_label: Record<EvidenceLabel, number> };
+  summary: { by_label: Record<EvidenceLabel, number>; by_verification_status?: Record<VerificationStatus, number> };
   needs_user_review: boolean;
   truncated: boolean;
   coverage: {
@@ -97,9 +114,34 @@ const reasonText: Record<string, string> = {
   UNKNOWN_EXTERNAL_EXECUTION_STATUS: "The external execution status is not recognized.",
 };
 
-function EvidenceTag({ label }: { label: EvidenceLabel }) {
+export function EvidenceTag({ label }: { label: EvidenceLabel }) {
   const meta = labelMeta[label];
   return <span className={`chip min-h-8 px-2.5 ${meta.className}`}>{meta.title}</span>;
+}
+
+export function verificationFor(record: StateRecord | WorkflowRecord | ExecutionRecord): VerificationStatus {
+  if (record.verification_status) return record.verification_status;
+  if (record.evidence_label === "CONFLICT") return "CONTRADICTED";
+  const status = "storage_status" in record ? record.storage_status : "recorded_status" in record ? record.recorded_status : record.status;
+  if (status === "superseded") return "STALE";
+  if (record.evidence_label === "NEEDS_CONFIRMATION" || record.evidence_label === "INSUFFICIENT_EVIDENCE") return "UNKNOWN";
+  if ("history_integrity" in record && record.storage_status === "locked" && record.history_integrity === "complete") return "VERIFIED";
+  return "REPORTED";
+}
+
+export function VerificationCounts({ preview }: { preview: ReconciliationPreview }) {
+  const counts = preview.summary.by_verification_status;
+  const records = [...preview.state_records, ...preview.workflow_records, ...preview.execution_records];
+  return (
+    <ul className="flex flex-wrap gap-2" aria-label="Verification status counts">
+      {verificationStatuses.map((status) => (
+        <li key={status} className="inline-flex items-center gap-1.5 text-sm tabular-nums text-text-primary">
+          <VerificationBadge status={status} />
+          <span>{counts?.[status] ?? records.filter((record) => verificationFor(record) === status).length}</span>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function formatTime(value: string) {
@@ -107,30 +149,32 @@ function formatTime(value: string) {
   return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString();
 }
 
-export function ProjectReconciliationPreview({ projectId }: { projectId: string }) {
+export function ProjectReconciliationPreview({ projectId, revision = 0 }: { projectId: string; revision?: number }) {
   const [open, setOpen] = useState(false);
   const [preview, setPreview] = useState<ReconciliationPreview | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [limit, setLimit] = useState(20);
   const controller = useRef<AbortController | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const lastRevision = useRef(revision);
   const panelId = `project-reconciliation-${projectId}`;
 
   useEffect(() => () => controller.current?.abort(), []);
 
-  async function load(nextLimit = limit) {
+  const load = useCallback(async (nextLimit: number, keepSnapshot = false) => {
     controller.current?.abort();
     const nextController = new AbortController();
     controller.current = nextController;
     setOpen(true);
     setLoading(true);
     setError(null);
-    setPreview(null);
+    if (!keepSnapshot) setPreview(null);
     setLimit(nextLimit);
     try {
       const result = await apiJson<ReconciliationPreview>(
         `/api/projects/${encodeURIComponent(projectId)}/control-center/reconciliation-preview?limit=${nextLimit}`,
-        { signal: nextController.signal },
+        { signal: nextController.signal, cache: "no-store" },
       );
       if (controller.current === nextController) setPreview(result);
     } catch {
@@ -140,7 +184,13 @@ export function ProjectReconciliationPreview({ projectId }: { projectId: string 
     } finally {
       if (controller.current === nextController) setLoading(false);
     }
-  }
+  }, [projectId]);
+
+  useEffect(() => {
+    if (lastRevision.current === revision) return;
+    lastRevision.current = revision;
+    if (open) void load(limit, true);
+  }, [revision, open, limit, load]);
 
   function close() {
     controller.current?.abort();
@@ -149,6 +199,7 @@ export function ProjectReconciliationPreview({ projectId }: { projectId: string 
     setPreview(null);
     setError(null);
     setLoading(false);
+    triggerRef.current?.focus();
   }
 
   return (
@@ -161,12 +212,13 @@ export function ProjectReconciliationPreview({ projectId }: { projectId: string 
           </p>
         </div>
         <button
+          ref={triggerRef}
           type="button"
           className="button-quiet px-3 text-accent-hover"
           aria-expanded={open}
           aria-controls={open ? panelId : undefined}
-          onClick={() => open ? void load() : void load(20)}
-          disabled={loading}
+          onClick={() => { if (!loading) void load(open ? limit : 20, open); }}
+          aria-disabled={loading}
         >
           <ShieldCheck aria-hidden size={15} />
           {loading ? "Reviewing…" : open ? "Refresh review" : "Review recorded state"}
@@ -193,7 +245,7 @@ export function ProjectReconciliationPreview({ projectId }: { projectId: string 
           {error ? (
             <div className="mt-4 space-y-3" role="alert">
               <p className="text-sm text-danger">{error}</p>
-              <button type="button" className="button-secondary min-h-9" onClick={() => void load()}>
+              <button type="button" className="button-secondary" onClick={() => void load(limit)}>
                 <RefreshCw aria-hidden size={14} />Try again
               </button>
             </div>
@@ -210,6 +262,10 @@ export function ProjectReconciliationPreview({ projectId }: { projectId: string 
                 ))}
               </div>
 
+              <div className="mt-4">
+                <p className="mb-2 text-sm font-medium text-text-primary">Continuity status</p>
+                <VerificationCounts preview={preview} />
+              </div>
               <p className="mt-2 text-xs leading-5 text-text-tertiary">
                 Evidence-label counts apply to records shown below; category totals include all stored records.
               </p>
@@ -240,7 +296,7 @@ export function ProjectReconciliationPreview({ projectId }: { projectId: string 
                     Category totals above reflect all stored records; evidence-label counts cover only displayed records. The current limit is {limit}; the preview can show up to 100 records per category.
                   </p>
                   {limit < 100 ? (
-                    <button type="button" className="button-quiet mt-2 min-h-9 px-2 text-accent-hover" disabled={loading} onClick={() => void load(100)}>
+                    <button type="button" className="button-quiet mt-2 px-2 text-accent-hover" disabled={loading} onClick={() => void load(100)}>
                       Show up to 100 records
                     </button>
                   ) : null}
@@ -261,7 +317,7 @@ export function ProjectReconciliationPreview({ projectId }: { projectId: string 
                             <span className="text-xs text-text-tertiary">{record.namespace}</span>
                             <span className="min-w-0 break-all text-sm font-medium text-text-primary">{record.key}</span>
                             <span className="text-xs text-text-tertiary">v{record.version}</span>
-                            <span className="ml-auto"><EvidenceTag label={record.evidence_label} /></span>
+                            <span className="flex flex-wrap items-center gap-1.5"><EvidenceTag label={record.evidence_label} /><VerificationBadge status={verificationFor(record)} /></span>
                           </div>
                           <p className="mt-2 text-xs leading-5 text-text-secondary">
                             {reasonText[record.reason_code] ?? "The record is stored, but its evidence needs interpretation."}
@@ -285,7 +341,7 @@ export function ProjectReconciliationPreview({ projectId }: { projectId: string 
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="min-w-0 break-all text-sm font-medium text-text-primary">{record.workflow_id}</span>
                             <span className="text-xs text-text-tertiary">run {record.run_key} · v{record.version}</span>
-                            <span className="ml-auto"><EvidenceTag label={record.evidence_label} /></span>
+                            <span className="flex flex-wrap items-center gap-1.5"><EvidenceTag label={record.evidence_label} /><VerificationBadge status={verificationFor(record)} /></span>
                           </div>
                           <p className="mt-2 text-xs text-text-secondary">Recorded status: {record.recorded_status.replaceAll("_", " ")}</p>
                           <p className="mt-1 text-xs leading-5 text-text-secondary">
@@ -311,7 +367,7 @@ export function ProjectReconciliationPreview({ projectId }: { projectId: string 
                         <li key={record.execution_id} className="rounded-control border border-line bg-surface p-3">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-sm font-medium text-text-primary">{record.side_effect_status.replaceAll("_", " ")}</span>
-                            <span className="ml-auto"><EvidenceTag label={record.evidence_label} /></span>
+                            <span className="flex flex-wrap items-center gap-1.5"><EvidenceTag label={record.evidence_label} /><VerificationBadge status={verificationFor(record)} /></span>
                           </div>
                           <p className="mt-2 text-xs leading-5 text-text-secondary">
                             Execution: {record.status.replaceAll("_", " ")} · Retry: {record.retry_status.replaceAll("_", " ")}

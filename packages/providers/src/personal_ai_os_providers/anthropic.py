@@ -60,15 +60,30 @@ class AnthropicAdapter:
 
     def _payload_messages(
         self, messages: list[Message]
-    ) -> tuple[str, list[dict[str, str]]]:
+    ) -> tuple[str, list[dict[str, Any]]]:
         system_text = "\n".join(
             message.content for message in messages if message.role == MessageRole.SYSTEM
         )
-        chat_messages = [
-            {"role": message.role.value, "content": message.content}
-            for message in messages
-            if message.role in {MessageRole.USER, MessageRole.ASSISTANT}
-        ]
+        chat_messages: list[dict[str, Any]] = []
+        for message in messages:
+            if message.role not in {MessageRole.USER, MessageRole.ASSISTANT}:
+                continue
+            if not message.images:
+                chat_messages.append({"role": message.role.value, "content": message.content})
+                continue
+            content_blocks: list[dict[str, Any]] = [
+                {
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": image.media_type,
+                        "data": image.data_base64,
+                    },
+                }
+                for image in message.images
+            ]
+            content_blocks.append({"type": "text", "text": message.content})
+            chat_messages.append({"role": message.role.value, "content": content_blocks})
         return system_text, chat_messages
 
     def _payload(self, messages: list[Message], model: str, *, stream: bool) -> dict[str, Any]:
@@ -123,10 +138,19 @@ class AnthropicAdapter:
         for attempt in range(self._max_retries + 1):
             try:
                 async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(self._timeout_seconds), transport=self._transport
+                    timeout=httpx.Timeout(self._timeout_seconds),
+                    transport=self._transport,
+                    follow_redirects=False,
+                    trust_env=False,
                 ) as client:
                     response = await client.post(
                         self._endpoint, headers=self._headers(), json=payload
+                    )
+                if response.is_redirect:
+                    raise ProviderError(
+                        "Anthropic returned an unexpected redirect",
+                        code="unexpected_redirect",
+                        retryable=False,
                     )
                 if response.is_error:
                     raise error_for_status("Anthropic", response.status_code)
@@ -207,11 +231,20 @@ class AnthropicAdapter:
             completed = False
             try:
                 async with httpx.AsyncClient(
-                    timeout=httpx.Timeout(self._timeout_seconds), transport=self._transport
+                    timeout=httpx.Timeout(self._timeout_seconds),
+                    transport=self._transport,
+                    follow_redirects=False,
+                    trust_env=False,
                 ) as client:
                     async with client.stream(
                         "POST", self._endpoint, headers=self._headers(), json=payload
                     ) as response:
+                        if response.is_redirect:
+                            raise ProviderError(
+                                "Anthropic returned an unexpected redirect",
+                                code="unexpected_redirect",
+                                retryable=False,
+                            )
                         if response.is_error:
                             raise error_for_status("Anthropic", response.status_code)
                         async for line in response.aiter_lines():
