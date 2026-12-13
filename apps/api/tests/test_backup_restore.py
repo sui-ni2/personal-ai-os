@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -83,3 +84,41 @@ def test_empty_data_directory_backup_restores_without_losing_prior_data(tmp_path
     assert list(target.iterdir()) == []
     assert prior is not None
     assert (prior / "fixture.txt").read_text(encoding="utf-8") == "previous state"
+
+
+
+@pytest.mark.parametrize("child", [".", "nested/new-output"])
+def test_backup_rejects_output_inside_data_before_mkdir(tmp_path, child):
+    data = tmp_path / "fixture-data"
+    data.mkdir()
+    with pytest.raises(SystemExit, match="inside the data directory"):
+        _script_module("backup").build_backup(data, data / child)
+    assert not list(data.iterdir())
+
+
+def test_backup_skips_linked_files_and_directories_and_uses_posix_names(tmp_path, monkeypatch):
+    data = tmp_path / "fixture-data"
+    nested = data / "nested"
+    nested.mkdir(parents=True)
+    (nested / "keep.txt").write_text("keep", encoding="utf-8")
+    outside = tmp_path / "outside-fixture"
+    outside.mkdir()
+    (outside / "omit.txt").write_text("omit", encoding="utf-8")
+    link_dir = data / "linked-directory"
+    link_file = data / "linked-file.txt"
+    try:
+        link_file.symlink_to(outside / "omit.txt")
+        link_dir.symlink_to(outside, target_is_directory=True)
+    except OSError:
+        # Windows may restrict creating real symlinks; still exercise both skip branches.
+        is_symlink = Path.is_symlink
+        if not link_file.exists():
+            (data / "linked-file.txt").write_text("omit", encoding="utf-8")
+        if not link_dir.exists():
+            link_dir.mkdir()
+            (link_dir / "omit.txt").write_text("omit", encoding="utf-8")
+        monkeypatch.setattr(Path, "is_symlink", lambda p: p in {link_file, link_dir} or is_symlink(p))
+
+    archive = _script_module("backup").build_backup(data, tmp_path / "backups")
+    with zipfile.ZipFile(archive) as bundle:
+        assert set(bundle.namelist()) == {"manifest.json", "data/", "data/nested/keep.txt"}

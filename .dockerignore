@@ -17,6 +17,7 @@ node_modules
 out
 **/out
 output
+refs
 data
 *.db
 *.db-*

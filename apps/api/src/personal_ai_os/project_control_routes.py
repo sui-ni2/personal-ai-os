@@ -43,13 +43,11 @@ def project_control_center(project_id: str, request: Request) -> dict[str, objec
     groups = _state_groups(state.list_state(project_id))
     activity = [
         item.model_dump(mode="json")
-        for item in runtime.database.list_repository_events()
-        if item.project_id == project_id
-    ][:12]
+        for item in runtime.database.list_repository_events(project_id=project_id)[:12]
+    ]
+    project_artifacts = runtime.database.list_artifacts(project_id=project_id)
     files = [
-        item.model_dump(mode="json")
-        for item in runtime.database.list_artifacts()
-        if item.project_id == project_id and item.kind == "file"
+        item.model_dump(mode="json") for item in project_artifacts if item.kind == "file"
     ][:20]
     conversations = runtime.database.list_conversations(project_id=project_id)
     latest_conversation = conversations[0].id if conversations else None
@@ -68,6 +66,7 @@ def project_control_center(project_id: str, request: Request) -> dict[str, objec
         "project": project,
         "state": groups,
         "files": files,
+        "outcomes_artifacts": [item.model_dump(mode="json") for item in project_artifacts[:20]],
         "activity": activity,
         "recent_execution": latest_execution,
         "recovery": recovery,

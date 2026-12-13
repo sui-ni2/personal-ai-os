@@ -20,6 +20,7 @@ dist/
 output/playwright/
 backups/
 transfer-packages/
+/refs/
 .npm-playwright-cache/
 coverage/
 *.tsbuildinfo

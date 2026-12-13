@@ -76,12 +76,18 @@ if ($nodeVersion.Major -lt 20) {
     throw "Node.js 20+ is required; found v$nodeVersionText."
 }
 
-$pnpmCommand = Get-Command pnpm -ErrorAction SilentlyContinue
+$pnpmCommand = Get-Command pnpm -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$pnpmPrefix = @()
 if (-not $pnpmCommand) {
-    throw "pnpm 11 is required. Install or activate pnpm, reopen the terminal, and run this script again."
+    $pnpmCommand = Get-Command corepack -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    $pnpmPrefix = @("pnpm")
 }
-$pnpmVersionText = (& $pnpmCommand.Source --version).Trim()
+if (-not $pnpmCommand) {
+    throw "pnpm 11 or Corepack is required. Install one, reopen the terminal, and run this script again."
+}
+$pnpmVersionOutput = & $pnpmCommand.Source @pnpmPrefix --version
 Assert-LastExitCode "pnpm version check"
+$pnpmVersionText = ([string]$pnpmVersionOutput).Trim()
 try {
     $pnpmVersion = [version]$pnpmVersionText
 } catch {
@@ -123,7 +129,7 @@ if (-not (Test-Path -LiteralPath $venvPython)) {
 & $venvPython -m pip install -r requirements-dev.txt
 Assert-LastExitCode "Python dependency installation"
 
-& $pnpmCommand.Source install --frozen-lockfile
+& $pnpmCommand.Source @pnpmPrefix install --frozen-lockfile
 Assert-LastExitCode "JavaScript dependency installation"
 
 if (-not $SkipSmoke) {

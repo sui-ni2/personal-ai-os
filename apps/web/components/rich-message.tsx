@@ -4,7 +4,7 @@ function inlineContent(text: string): ReactNode[] {
   const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g).filter(Boolean);
   return parts.map((part, index) => {
     if (part.startsWith("`") && part.endsWith("`")) {
-      return <code key={index} className="rounded-small bg-surface-subtle px-1.5 py-0.5 font-mono text-[0.9em] text-text-primary">{part.slice(1, -1)}</code>;
+      return <code key={index} className="rounded-small border border-line bg-surface px-1.5 py-0.5 font-mono text-[0.9em] text-text-primary">{part.slice(1, -1)}</code>;
     }
     if (part.startsWith("**") && part.endsWith("**")) {
       return <strong key={index} className="font-medium text-text-primary">{part.slice(2, -2)}</strong>;
@@ -39,8 +39,8 @@ export function RichMessage({ content }: { content: string }) {
       }
       index += 1;
       blocks.push(
-        <div key={`code-${index}`} className="my-4 overflow-hidden rounded-control border border-line bg-text-primary text-surface">
-          {language && <div className="border-b border-surface/15 px-4 py-2 font-mono text-[11px] text-surface/65">{language}</div>}
+        <div key={`code-${index}`} className="my-4 overflow-hidden rounded-control border border-line bg-[var(--code-surface)] text-text-primary">
+          {language && <div className="border-b border-line px-4 py-2 font-mono text-[11px] text-text-tertiary">{language}</div>}
           <pre className="scrollbar-subtle max-h-[420px] overflow-auto p-4 font-mono text-xs leading-6"><code>{code.join("\n")}</code></pre>
         </div>,
       );

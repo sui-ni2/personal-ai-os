@@ -822,11 +822,16 @@ class Database:
         )
         return record
 
-    def list_artifacts(self) -> list[Artifact]:
+    def list_artifacts(self, project_id: str | None = None) -> list[Artifact]:
+        where = "tenant_id = ?"
+        params = (self.tenant_id,)
+        if project_id is not None:
+            where += " AND project_id = ?"
+            params += (project_id,)
         with self.connect() as connection:
             rows = connection.execute(
-                "SELECT * FROM artifacts WHERE tenant_id = ? ORDER BY created_at DESC",
-                (self.tenant_id,),
+                f"SELECT * FROM artifacts WHERE {where} ORDER BY created_at DESC",
+                params,
             ).fetchall()
         return [
             Artifact(
@@ -874,11 +879,16 @@ class Database:
             )
         return record
 
-    def list_repository_events(self) -> list[RepositoryEvent]:
+    def list_repository_events(self, project_id: str | None = None) -> list[RepositoryEvent]:
+        where = "tenant_id = ?"
+        params = (self.tenant_id,)
+        if project_id is not None:
+            where += " AND project_id = ?"
+            params += (project_id,)
         with self.connect() as connection:
             rows = connection.execute(
-                "SELECT * FROM repository_events WHERE tenant_id = ? ORDER BY created_at DESC",
-                (self.tenant_id,),
+                f"SELECT * FROM repository_events WHERE {where} ORDER BY created_at DESC",
+                params,
             ).fetchall()
         return [
             RepositoryEvent(

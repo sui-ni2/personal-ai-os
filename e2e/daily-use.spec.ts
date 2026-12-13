@@ -47,7 +47,7 @@ test("daily Project, Memory, send scope, budget hard stop, execution, and reload
   await taskItem.getByRole("button", { name: "Edit task Validate execution" }).click();
   await expect(page.getByLabel("Record type")).toBeDisabled();
   await page.getByLabel("Project update").fill("Validate execution after review");
-  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("listitem").filter({ hasText: "Validate execution after review" }).last()).toBeVisible();
   await expect(page.getByText("Validate execution", { exact: true })).toHaveCount(0);
 
@@ -247,4 +247,134 @@ test("Doctor first-run guidance remains redacted and never downloads an unverifi
   await page.getByRole("button", { name: "Download safe Doctor report" }).click();
   await expect(page.getByText("Doctor report did not meet the redaction contract. Nothing was downloaded.")).toBeVisible();
   expect(downloads).toBe(0);
+});
+
+test("theme defaults to light, persists dark without flash, syncs with Studio, and follows System", async ({ page, isMobile }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/settings");
+
+  const themeGroup = page.getByRole("main").getByRole("group", { name: "Color theme" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(249, 249, 247)");
+  await expect(page.locator('meta[name="theme-color"]').first()).toHaveAttribute("content", "#f9f9f7");
+  await expect(themeGroup.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
+
+  await themeGroup.getByRole("button", { name: "Dark" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect.poll(() => page.evaluate(() => window.localStorage.getItem("personal-ai-os:theme"))).toBe("dark");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(21, 21, 21)");
+  await expect(page.locator('meta[name="theme-color"]').first()).toHaveAttribute("content", "#151515");
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  const preHydrationState = await page.evaluate(() => ({
+    theme: document.documentElement.dataset.theme,
+    bg: getComputedStyle(document.body).backgroundColor,
+  }));
+  expect(preHydrationState).toEqual({ theme: "dark", bg: "rgb(21, 21, 21)" });
+  await expect(themeGroup.getByRole("button", { name: "Dark" })).toHaveAttribute("aria-pressed", "true");
+
+  await page.goto("/studio");
+  const studioRoot = page.locator(".v2-studio");
+  await expect(studioRoot).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(studioRoot).toHaveCSS("background-color", "rgb(21, 21, 21)");
+
+  if (isMobile) {
+    await page.getByRole("button", { name: "打开会话列表" }).click();
+  }
+  const studioThemeGroup = page.getByRole("group", { name: "Color theme" });
+  await expect(studioThemeGroup.getByRole("button", { name: "深色" })).toHaveAttribute("aria-pressed", "true");
+  await studioThemeGroup.getByRole("button", { name: "浅色" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(studioRoot).toHaveCSS("background-color", "rgb(249, 249, 247)");
+
+  await page.goto("/settings");
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(themeGroup.getByRole("button", { name: "Light" })).toHaveAttribute("aria-pressed", "true");
+
+  await themeGroup.getByRole("button", { name: "System" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(21, 21, 21)");
+
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(249, 249, 247)");
+
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(21, 21, 21)");
+});
+
+test("light and dark themes pass axe checks on Settings, Projects, and Memory", async ({ page }) => {
+  for (const theme of ["light", "dark"] as const) {
+    await page.goto("/settings");
+    const themeGroup = page.getByRole("main").getByRole("group", { name: "Color theme" });
+    await themeGroup.getByRole("button", { name: theme === "light" ? "Light" : "Dark" }).click();
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+
+    for (const route of ["/settings", "/projects", "/memory"] as const) {
+      await page.goto(route);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await expect(page.getByRole("main")).toBeVisible();
+      await expect(page.getByText("Loading safe configuration")).toHaveCount(0);
+      const results = await new AxeBuilder({ page }).include("main").analyze();
+      expect(results.violations).toEqual([]);
+    }
+  }
+});
+
+test("Studio Hub, multi-thread DM creation, zero-select config sheet, and messaging work end-to-end", async ({ page, isMobile }) => {
+  const topic = `重点梳理-${isMobile ? "mobile" : "desktop"}-${Date.now().toString().slice(-4)}`;
+  await page.goto("/studio");
+  await expect(page.locator(".v2-studio")).toBeVisible();
+  await expect(page.locator(".st-hub-row").first()).toBeVisible();
+  const hubAxe = await new AxeBuilder({ page }).include("main").analyze();
+  expect(hubAxe.violations).toEqual([]);
+
+  await page.locator(".st-hub-row button", { hasText: "Claude" }).first().click();
+  await expect(page.locator(".st-header-pill")).toContainText("Claude");
+
+  if (isMobile) {
+    await page.getByRole("button", { name: "打开会话列表" }).click();
+  }
+  const drawer = page.locator("aside.st-drawer");
+  const historySection = drawer.getByLabel("与 Claude 的对话历史");
+  await expect(historySection).toBeVisible();
+  await Promise.all([
+    page.waitForResponse((res) => res.url().includes("/conversations") && res.request().method() === "POST" && res.status() === 201),
+    historySection.getByRole("button", { name: "+ 新对话", exact: true }).click(),
+  ]);
+  if (isMobile) {
+    await expect(page.locator('.v2-studio[data-mobile-drawer="false"]')).toBeVisible();
+  } else {
+    await expect(historySection.getByRole("button", { name: "新对话", exact: true }).first()).toBeVisible();
+  }
+
+  const promptInput = page.getByLabel("输入私聊消息");
+  await promptInput.fill(topic);
+  await page.getByRole("button", { name: "发送消息" }).click();
+
+  await expect(page.getByText(topic)).toBeVisible();
+  await expect(page.getByRole("button", { name: "复制" }).first()).toBeVisible({ timeout: 15_000 });
+  const dmAxe = await new AxeBuilder({ page }).include("main").analyze();
+  expect(dmAxe.violations).toEqual([]);
+
+  await page.locator(".st-header-pill").click();
+  await page.getByRole("button", { name: /配置「Claude」/ }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  expect(await dialog.locator("select").count()).toBe(0);
+  await dialog.getByRole("button", { name: "渠道与模型" }).click();
+  await expect(dialog.getByRole("button", { name: /测试连通性|检查配置状态/ })).toBeVisible();
+  await dialog.getByRole("button", { name: "能力与安全" }).click();
+  await expect(dialog.getByRole("switch", { name: "即时截屏与视觉读屏" })).toBeVisible();
+  await dialog.getByRole("button", { name: "关闭" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.reload();
+  await page.locator(".st-hub-row button", { hasText: "Claude" }).first().click();
+  if (isMobile) {
+    await page.getByRole("button", { name: "打开会话列表" }).click();
+  }
+  await expect(drawer.getByLabel("与 Claude 的对话历史").getByRole("button", { name: topic, exact: true })).toBeVisible();
 });

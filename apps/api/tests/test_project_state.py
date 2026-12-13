@@ -4,6 +4,7 @@ import base64
 import hashlib
 import sqlite3
 from collections.abc import AsyncIterator
+from contextlib import closing
 
 from fastapi.testclient import TestClient
 from personal_ai_os_core import Message
@@ -283,3 +284,50 @@ def test_new_conversation_receives_persistent_project_state(runtime, monkeypatch
 def test_state_route_rejects_unknown_project(client: TestClient) -> None:
     response = client.get("/api/projects/not-a-project/state")
     assert response.status_code == 404
+
+
+
+def test_migration_falls_back_when_hard_link_is_denied(tmp_path, monkeypatch) -> None:
+    source = tmp_path / "legacy.db"
+    target = tmp_path / "new" / "s.db"
+    lock = target.with_suffix(".db.lock")
+    with closing(sqlite3.connect(source)) as connection, connection:
+        connection.execute("CREATE TABLE fixture (value TEXT)")
+        connection.execute("INSERT INTO fixture VALUES ('preserved')")
+
+    def denied(*_args):
+        raise PermissionError(5, "Access is denied")
+
+    monkeypatch.setattr("personal_ai_os.project_state.os.link", denied)
+    ProjectStateService._copy_database_once(source, target)
+    with closing(sqlite3.connect(target)) as connection, connection:
+        assert connection.execute("SELECT value FROM fixture").fetchone() == ("preserved",)
+        connection.execute("UPDATE fixture SET value = 'newer'")
+    ProjectStateService._copy_database_once(source, target)
+    with closing(sqlite3.connect(target)) as connection:
+        assert connection.execute("SELECT value FROM fixture").fetchone() == ("newer",)
+    assert source.is_file()
+    assert not lock.exists()
+    assert list(target.parent.iterdir()) == [target]
+
+
+def test_migration_leaves_concurrent_publish_and_its_lock_intact(tmp_path, monkeypatch) -> None:
+    source = tmp_path / "legacy.db"
+    target = tmp_path / "s.db"
+    lock = target.with_suffix(".db.lock")
+    with closing(sqlite3.connect(source)):
+        pass
+    lock.touch()
+
+    def denied(*_args):
+        raise PermissionError(5, "Access is denied")
+
+    def publish(_delay):
+        target.write_bytes(b"concurrent publisher")
+
+    monkeypatch.setattr("personal_ai_os.project_state.os.link", denied)
+    monkeypatch.setattr("personal_ai_os.project_state.time.sleep", publish)
+    ProjectStateService._copy_database_once(source, target)
+    assert target.read_bytes() == b"concurrent publisher"
+    assert lock.exists()
+    assert set(tmp_path.iterdir()) == {source, target, lock}

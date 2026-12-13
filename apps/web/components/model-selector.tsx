@@ -77,7 +77,7 @@ export function ModelSelector({
 
       {open && (
         <>
-          <button className="fixed inset-0 z-50 cursor-default bg-text-primary/10 sm:bg-transparent" onClick={closePanel} aria-label="Close model selector" />
+          <button className="fixed inset-0 z-50 cursor-default bg-scrim sm:bg-transparent" onClick={closePanel} aria-label="Close model selector" />
           <div
             ref={panelRef}
             role="dialog"

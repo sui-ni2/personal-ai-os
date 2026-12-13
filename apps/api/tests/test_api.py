@@ -329,8 +329,10 @@ def test_realtime_session_uses_server_key_context_and_transcription(
     captured: dict[str, Any] = {}
 
     class FakeAsyncClient:
-        def __init__(self, timeout: int) -> None:
+        def __init__(self, timeout: int, *, follow_redirects: bool, trust_env: bool) -> None:
             assert timeout == 30
+            assert follow_redirects is False
+            assert trust_env is False
 
         async def __aenter__(self):
             return self

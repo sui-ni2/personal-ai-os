@@ -23,6 +23,7 @@ from .project_state_routes import router as project_state_router
 from .project_workflow_routes import router as project_workflow_router
 from .routes import router
 from .runtime import Runtime, create_runtime
+from .studio_v2_routes import router as studio_v2_router
 
 
 def create_app(settings: Settings | None = None, runtime: Runtime | None = None) -> FastAPI:
@@ -79,6 +80,7 @@ def create_app(settings: Settings | None = None, runtime: Runtime | None = None)
     app.include_router(project_handoff_router)
     app.include_router(project_recovery_router)
     app.include_router(p5_router)
+    app.include_router(studio_v2_router)
     app.include_router(create_auth_router(app_runtime.settings))
     web_dir = os.getenv("PERSONAL_AI_OS_WEB_DIR")
     if web_dir:

@@ -134,3 +134,22 @@ async def test_hostname_resolution_has_a_bounded_timeout(monkeypatch) -> None:
     monkeypatch.setattr(socket, "getaddrinfo", slow_lookup)
     with pytest.raises(MCPInvocationError, match="DNS resolution timed out"):
         await _resolve_endpoint("https://mcp.example/mcp", timeout_seconds=0.01)
+
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mapped", ["::ffff:127.0.0.1", "::ffff:169.254.169.254"])
+@pytest.mark.parametrize("mixed", [False, True])
+async def test_hostname_rejects_non_public_ipv4_mapped_results(monkeypatch, mapped, mixed) -> None:
+    def answers(host, port, **kwargs):
+        return (_dns_record("1.1.1.1", port) if mixed else []) + _dns_record(mapped, port)
+
+    monkeypatch.setattr(socket, "getaddrinfo", answers)
+    with pytest.raises(MCPInvocationError, match="non-public address"):
+        await _resolve_endpoint("https://mcp.example.test/mcp")
+
+
+@pytest.mark.asyncio
+async def test_mcp_rejects_ipv4_mapped_link_local_literal() -> None:
+    with pytest.raises(MCPInvocationError, match="prohibited IP address"):
+        await _resolve_endpoint("https://[::ffff:169.254.169.254]/mcp")

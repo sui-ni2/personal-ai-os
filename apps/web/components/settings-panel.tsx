@@ -1,11 +1,14 @@
 "use client";
 
+import Link from "next/link";
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Cable, Check, ChevronDown, Database, Gauge, Mic2, Palette, Plus, RefreshCw, Server, ShieldCheck, Smartphone } from "lucide-react";
 import { apiJson } from "@/lib/api";
 import { setExperienceMode, useExperienceMode } from "@/lib/experience-mode";
+import { useTheme } from "@/lib/theme";
 import { ErrorState, LoadingState } from "@/components/ui-states";
 import { SettingsGovernancePanel } from "@/components/settings-governance-panel";
+import { ThemeSwitcher } from "@/components/theme-sync";
 
 type Provider = { id: string; configured: boolean; models: string[] };
 type ProviderCheck = {
@@ -44,8 +47,16 @@ function providerName(id: string) {
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
 
+const botSettingsEntry = <section className="panel scroll-mt-6 p-4 sm:p-5" aria-labelledby="studio-bots-settings">
+  <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+    <div><h2 id="studio-bots-settings" className="section-title">多 Bot 伙伴与协作配置</h2><p className="mt-1 text-sm text-text-secondary">管理独立伙伴、共享工具授权及默认协作规则。</p></div>
+    <Link className="button-secondary shrink-0" href="/settings/bots">管理伙伴</Link>
+  </div>
+</section>;
+
 export function SettingsPanel() {
   const experienceMode = useExperienceMode();
+  const { preference, resolvedTheme } = useTheme();
   const [settings, setSettings] = useState<Settings>();
   const [provider, setProvider] = useState("");
   const [model, setModel] = useState("");
@@ -104,9 +115,27 @@ export function SettingsPanel() {
         </div>
         <div className="grid min-w-[248px] grid-cols-2 rounded-control bg-surface-subtle p-1" role="group" aria-label="Interface mode">
           {(["standard", "advanced"] as const).map((mode) => (
-            <button key={mode} type="button" className={`min-h-10 rounded-small px-3 text-sm font-medium capitalize transition-colors ${experienceMode === mode ? "bg-surface-elevated text-text-primary shadow-soft" : "text-text-secondary hover:text-text-primary"}`} aria-pressed={experienceMode === mode} onClick={() => setExperienceMode(mode)}>{mode}</button>
+            <button key={mode} type="button" className={`min-h-11 rounded-small px-3 text-sm font-medium capitalize transition-colors ${experienceMode === mode ? "bg-surface-elevated text-text-primary shadow-soft" : "text-text-secondary hover:text-text-primary"}`} aria-pressed={experienceMode === mode} onClick={() => setExperienceMode(mode)}>{mode}</button>
           ))}
         </div>
+      </div>
+    </section>
+  );
+  const appearanceCard = (
+    <section className="panel scroll-mt-6 p-4 sm:p-5" aria-labelledby="appearance-settings">
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+        <div className="flex gap-3">
+          <Palette aria-hidden size={19} className="mt-0.5 shrink-0 text-text-tertiary" />
+          <div>
+            <h2 id="appearance-settings" className="section-title">Appearance</h2>
+            <p className="mt-1 text-sm leading-6 text-text-secondary">
+              {preference === "system"
+                ? `Following your system theme (currently ${resolvedTheme}).`
+                : `Using ${resolvedTheme} theme across the workspace and Studio.`}
+            </p>
+          </div>
+        </div>
+        <ThemeSwitcher />
       </div>
     </section>
   );
@@ -190,19 +219,19 @@ export function SettingsPanel() {
     await load();
   }
 
-  if (loadError) return <div className="space-y-6">{interfaceModeCard}<ErrorState title="AI service settings are unavailable" detail="The interface mode still works. Start the local API to manage AI services and tool connections." /></div>;
-  if (!settings) return <div className="space-y-6">{interfaceModeCard}<LoadingState label="Loading safe configuration" /></div>;
+  if (loadError) return <div className="space-y-6">{interfaceModeCard}{appearanceCard}{botSettingsEntry}<ErrorState title="AI service settings are unavailable" detail="The interface mode still works. Start the local API to manage AI services and tool connections." /></div>;
+  if (!settings) return <div className="space-y-6">{interfaceModeCard}{appearanceCard}<LoadingState label="Loading safe configuration" /></div>;
 
   return (
     <div className="space-y-8 sm:space-y-10">
       {interfaceModeCard}
       <nav className="scrollbar-subtle -mx-1 flex gap-2 overflow-x-auto px-1 pb-1" aria-label="Settings sections">
-        {[{ href: "#models-settings", label: "AI services & models" }, { href: "#privacy-usage-settings", label: "Memory, privacy & budget" }, ...(experienceMode === "advanced" ? [{ href: "#mcp-settings", label: "Advanced tools" }] : []), { href: "#appearance-settings", label: "Appearance" }, { href: "#mobile-settings", label: "Voice & mobile" }].map((item) => <a key={item.href} href={item.href} className="chip min-h-11 shrink-0 hover:bg-accent-soft hover:text-accent-hover">{item.label}</a>)}
+        {[{ href: "#models-settings", label: "AI services & models" }, { href: "#privacy-usage-settings", label: "Memory, privacy & budget" }, { href: "#mcp-settings", label: experienceMode === "advanced" ? "Advanced tools" : "Tools & permissions" }, { href: "#appearance-settings", label: "Appearance" }, { href: "#mobile-settings", label: "Voice & mobile" }, { href: "#studio-bots-settings", label: "Bot 伙伴" }].map((item) => <a key={item.href} href={item.href} className="chip min-h-11 shrink-0 hover:bg-accent-soft hover:text-accent-hover">{item.label}</a>)}
       </nav>
       <section className="scroll-mt-6" aria-labelledby="models-settings">
         <div className="mb-4 flex items-center gap-2"><Server aria-hidden size={18} className="text-text-tertiary" /><h2 id="models-settings" className="section-title">AI service</h2></div>
         {!settings.providers.some((item) => item.configured) && (
-          <div className="panel mb-4 border-accent/30 bg-accent-soft/45 p-4 sm:p-5">
+          <div className="panel mb-4 border-accent/30 bg-accent-soft p-4 sm:p-5">
             <p className="eyebrow">First run</p>
             <h3 className="mt-1 text-lg font-medium tracking-[-0.02em]">Connect a model provider</h3>
             <ol className="mt-4 grid gap-3 text-sm leading-6 text-text-secondary sm:grid-cols-3">
@@ -220,7 +249,7 @@ export function SettingsPanel() {
                 <article key={item.id} className="panel p-4 sm:p-5">
                   <div className="flex items-center justify-between gap-4">
                     <h3 className="text-[15px] font-medium">{providerName(item.id)}</h3>
-                    <span className={`chip ${item.configured ? "bg-success/10 text-success" : ""}`}><span className={`status-dot ${item.configured ? "bg-success" : "bg-warning"}`} />{item.configured ? "Configured" : "Not configured"}</span>
+                    <span className={`chip ${item.configured ? "bg-[var(--success-bg)] text-success" : ""}`}><span className={`status-dot ${item.configured ? "bg-success" : "bg-warning"}`} />{item.configured ? "Configured" : "Not configured"}</span>
                   </div>
                   <p className="mt-3 text-sm leading-6 text-text-secondary">{item.models.length} {item.models.length === 1 ? "model" : "models"} available from provider configuration.</p>
                   <button type="button" className="button-secondary mt-4 w-full" onClick={() => void checkProvider(item.id)} disabled={check === "checking"}>
@@ -254,6 +283,19 @@ export function SettingsPanel() {
           </form>
         </div>
       </section>
+
+      {experienceMode === "standard" && (
+        <section className="panel scroll-mt-6 p-4 sm:p-5" aria-labelledby="mcp-settings">
+          <div className="flex items-center gap-2"><ShieldCheck aria-hidden size={18} className="text-accent" /><h2 id="mcp-settings" className="section-title">Tools &amp; permissions overview</h2></div>
+          <dl className="mt-3 grid gap-3 sm:grid-cols-3">
+            <div><dt className="text-xs text-text-secondary">Built-in allowlisted reference</dt><dd className="text-sm font-medium">{settings.mcp.servers.some((server) => server.id === "local-reference" && server.configured) ? "Configured" : "Not configured"}</dd></div>
+            <div><dt className="text-xs text-text-secondary">External connectors</dt><dd className="text-sm font-medium">{settings.mcp.connectors.length} configured · {settings.mcp.connectors.filter((connector) => connector.enabled).length} enabled</dd></div>
+            <div><dt className="text-xs text-text-secondary">Tool approval</dt><dd className="text-sm font-medium">Single-use confirmation for external actions</dd></div>
+          </dl>
+          <p className="mt-3 text-sm leading-6 text-text-secondary">Only allowlisted tools can run. External actions that need approval use a single-use token for the exact request. Models cannot execute arbitrary shell commands.</p>
+          <button type="button" className="button-secondary mt-3" onClick={() => setExperienceMode("advanced")}>Switch to Advanced to manage tools</button>
+        </section>
+      )}
 
       {experienceMode === "advanced" && <section className="scroll-mt-6" aria-labelledby="mcp-settings">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
@@ -308,7 +350,7 @@ export function SettingsPanel() {
                 </div>
               )}
               <details className="group mt-4 border-t border-line pt-3">
-                <summary className="flex cursor-pointer list-none items-center gap-2 text-xs font-medium text-text-tertiary">Advanced details <ChevronDown aria-hidden size={14} className="transition-transform group-open:rotate-180" /></summary>
+                <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 text-xs font-medium text-text-tertiary">Advanced details <ChevronDown aria-hidden size={14} className="transition-transform group-open:rotate-180" /></summary>
                 <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 rounded-small bg-surface-subtle p-3 text-xs text-text-secondary">
                   <dt>Target</dt><dd className="truncate font-mono">{connector.endpoint || `command alias: ${connector.command}`}</dd>
                   <dt>Last seen</dt><dd>{connector.last_seen ? new Date(connector.last_seen).toLocaleString() : "Never"}</dd>
@@ -321,19 +363,17 @@ export function SettingsPanel() {
       </section>}
 
       <SettingsGovernancePanel providers={settings.providers} />
+      {botSettingsEntry}
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <section className="panel scroll-mt-6 p-4 sm:p-5" aria-labelledby="appearance-settings">
-          <div className="flex items-center gap-2"><Palette aria-hidden size={18} className="text-text-tertiary" /><h2 id="appearance-settings" className="section-title">Appearance</h2></div>
-          <div className="mt-5 flex items-center justify-between rounded-control bg-surface-subtle p-4"><span className="text-sm font-medium">Theme</span><span className="chip">Light</span></div>
-        </section>
-        <section className="panel scroll-mt-6 p-4 sm:p-5" aria-labelledby="data-settings">
+        <div className="sm:col-span-2">{appearanceCard}</div>
+        <section className="panel scroll-mt-6 p-4 sm:col-span-2 sm:p-5" aria-labelledby="data-settings">
           <div className="flex items-center gap-2"><Database aria-hidden size={18} className="text-text-tertiary" /><h2 id="data-settings" className="section-title">Data & privacy</h2></div>
           <div className="mt-5 flex gap-3 rounded-control bg-surface-subtle p-4"><ShieldCheck aria-hidden size={18} className="mt-0.5 shrink-0 text-success" /><div><p className="text-sm font-medium">Local persistence</p><p className="mt-1 text-xs leading-5 text-text-secondary">Conversation, memory, and repository data remain managed by the local API. Secret values are never exposed here.</p></div></div>
         </section>
         <section className="panel scroll-mt-6 p-4 sm:col-span-2 sm:p-5" aria-labelledby="mobile-settings">
           <div className="flex items-center gap-2"><Smartphone aria-hidden size={18} className="text-text-tertiary" /><h2 id="mobile-settings" className="section-title">Mobile app</h2></div>
-          <p className="mt-2 text-sm leading-6 text-text-secondary">Installation and GPT Live depend on the way this address is opened on your phone.</p>
+          <p className="mt-2 text-sm leading-6 text-text-secondary">Installation and GPT Live depend on the way this address is opened on this device.</p>
           <dl className="mt-5 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-control bg-surface-subtle p-4">
               <dt className="text-xs font-medium text-text-tertiary">Connection</dt>

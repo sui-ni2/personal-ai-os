@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { LockKeyhole, Sparkles } from "lucide-react";
-import { apiJson } from "@/lib/api";
+import { apiJson, AUTH_REQUIRED_EVENT } from "@/lib/api";
 
 type AuthStatus = { required: boolean; authenticated: boolean };
 
@@ -11,7 +11,7 @@ const mobilePreview = process.env.NEXT_PUBLIC_PERSONAL_AI_OS_MOBILE_PREVIEW === 
 function MobilePreview({ children }: { children: React.ReactNode }) {
   return (
     <>
-      <div className="fixed inset-x-0 top-0 z-[100] bg-text-primary px-4 py-2 text-center text-[11px] font-medium tracking-[0.01em] text-surface-elevated">
+      <div className="fixed inset-x-0 top-0 z-[100] bg-ink px-4 py-2 text-center text-[11px] font-medium tracking-[0.01em] text-ink-foreground">
         Mobile UI preview · saved data and AI are not connected in this build
       </div>
       <div className="pt-8">{children}</div>
@@ -25,6 +25,17 @@ export function AccessGate({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState("");
   const [connectionError, setConnectionError] = useState(mobilePreview);
   const [submitting, setSubmitting] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
+
+  useEffect(() => {
+    if (mobilePreview) return;
+    function requireAuth() {
+      setSessionExpired(true);
+      setStatus({ required: true, authenticated: false });
+    }
+    window.addEventListener(AUTH_REQUIRED_EVENT, requireAuth);
+    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, requireAuth);
+  }, []);
 
   useEffect(() => {
     if (mobilePreview) return;
@@ -45,6 +56,7 @@ export function AccessGate({ children }: { children: React.ReactNode }) {
         body: JSON.stringify({ password }),
       });
       setPassword("");
+      setSessionExpired(false);
       setStatus({ required: true, authenticated: true });
     } catch {
       setError("That password did not work. Check it and try again.");
@@ -69,7 +81,7 @@ export function AccessGate({ children }: { children: React.ReactNode }) {
     return (
       <main className="grid min-h-[100dvh] place-items-center px-5">
         <section className="w-full max-w-[420px] rounded-card border border-line bg-surface p-6 text-center shadow-soft">
-          <h1 className="text-xl font-medium">Personal AI OS is unavailable.</h1>
+          <h1 className="font-serif text-xl font-normal tracking-[-0.02em] text-text-primary">Personal AI OS is unavailable.</h1>
           <p className="mt-2 text-sm leading-6 text-text-secondary">The secure API could not be reached. Check your connection, then try again.</p>
           <button type="button" className="button-secondary mt-5" onClick={() => window.location.reload()}>Try again</button>
         </section>
@@ -86,8 +98,13 @@ export function AccessGate({ children }: { children: React.ReactNode }) {
           <span className="text-sm font-medium">Personal AI OS</span>
         </div>
         <div className="mt-10 grid size-14 place-items-center rounded-card bg-surface-subtle text-accent-hover"><LockKeyhole aria-hidden size={25} strokeWidth={1.7} /></div>
-        <h1 id="unlock-title" className="mt-5 text-[30px] font-medium leading-tight tracking-[-0.035em]">Your space is private.</h1>
-        <p className="mt-3 text-[15px] leading-6 text-text-secondary">Enter your access password to continue. Model credentials stay on the server and are never sent to this phone.</p>
+        <h1 id="unlock-title" className="mt-5 font-serif text-[30px] font-normal leading-tight tracking-[-0.025em] text-text-primary">Your space is private.</h1>
+        <p className="mt-3 text-[15px] leading-6 text-text-secondary">Enter your access password to continue. Model credentials stay on the server and are never sent to this device.</p>
+        {sessionExpired && (
+          <p className="mt-4 rounded-control bg-surface-subtle p-3 text-sm text-text-primary" role="status">
+            Your session on this device expired. Unlock to continue. Failed requests will not be sent again automatically.
+          </p>
+        )}
         <form className="mt-8" onSubmit={unlock}>
           <label htmlFor="access-password" className="text-xs font-medium text-text-secondary">Access password</label>
           <input

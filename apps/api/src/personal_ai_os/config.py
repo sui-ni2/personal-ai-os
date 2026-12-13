@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import os
+import ipaddress
 import json
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
@@ -71,6 +72,28 @@ def _realtime_endpoint(value: str) -> str:
         raise RuntimeError(
             "PERSONAL_AI_OS_REALTIME_ENDPOINT must be an HTTPS calls endpoint ending in /realtime/calls"
         )
+    hostname = parsed.hostname
+    if hostname.rstrip(".") == "localhost" or "%" in hostname:
+        raise RuntimeError("PERSONAL_AI_OS_REALTIME_ENDPOINT must use a public host")
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        pass  # A configured DNS name, not an IP literal.
+    else:
+        effective = getattr(address, "ipv4_mapped", None) or address
+        if (
+            effective.is_loopback
+            or effective.is_private
+            or effective.is_link_local
+            or effective.is_multicast
+            or effective.is_unspecified
+            or effective.is_reserved
+            or not effective.is_global
+            or address.is_link_local
+            or address.is_multicast
+            or address.is_unspecified
+        ):
+            raise RuntimeError("PERSONAL_AI_OS_REALTIME_ENDPOINT must use a public host")
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
 
 
@@ -87,6 +110,75 @@ def _ollama_endpoint(value: str) -> str:
     ):
         raise RuntimeError(
             "PERSONAL_AI_OS_OLLAMA_ENDPOINT must be an HTTP(S) endpoint ending in /v1/chat/completions"
+        )
+    hostname = parsed.hostname
+    if "%" in hostname:
+        raise RuntimeError("PERSONAL_AI_OS_OLLAMA_ENDPOINT uses a prohibited host")
+    if hostname.rstrip(".") != "localhost":
+        try:
+            address = ipaddress.ip_address(hostname)
+        except ValueError:
+            pass  # A configured DNS name, not an IP literal.
+        else:
+            effective = getattr(address, "ipv4_mapped", None) or address
+            if (
+                effective.is_link_local
+                or effective.is_multicast
+                or effective.is_unspecified
+                or address.is_link_local
+                or address.is_multicast
+                or address.is_unspecified
+                # IPv6 ::1 is also classified as reserved, so check loopback first.
+                or (not effective.is_loopback and (
+                    effective.is_private or effective.is_reserved or not effective.is_global
+                ))
+            ):
+                raise RuntimeError("PERSONAL_AI_OS_OLLAMA_ENDPOINT uses a prohibited IP address")
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
+
+
+def _compatible_endpoint(value: str) -> str:
+    parsed = urlsplit(value.strip())
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or not parsed.path.rstrip("/").endswith("/chat/completions")
+    ):
+        raise RuntimeError(
+            "PERSONAL_AI_OS_COMPATIBLE_ENDPOINT must be an HTTP(S) endpoint ending in /chat/completions"
+        )
+    hostname = parsed.hostname
+    if "%" in hostname:
+        raise RuntimeError("PERSONAL_AI_OS_COMPATIBLE_ENDPOINT uses a prohibited host")
+    is_loopback_host = hostname.rstrip(".") == "localhost"
+    if not is_loopback_host:
+        try:
+            address = ipaddress.ip_address(hostname)
+        except ValueError:
+            pass  # A configured DNS name, not an IP literal.
+        else:
+            effective = getattr(address, "ipv4_mapped", None) or address
+            if effective.is_loopback:
+                is_loopback_host = True
+            elif (
+                effective.is_link_local
+                or effective.is_multicast
+                or effective.is_unspecified
+                or effective.is_private
+                or effective.is_reserved
+                or not effective.is_global
+                or address.is_link_local
+                or address.is_multicast
+                or address.is_unspecified
+            ):
+                raise RuntimeError("PERSONAL_AI_OS_COMPATIBLE_ENDPOINT uses a prohibited IP address")
+    if parsed.scheme != "https" and not is_loopback_host:
+        raise RuntimeError(
+            "PERSONAL_AI_OS_COMPATIBLE_ENDPOINT must use HTTPS unless pointing to localhost/loopback"
         )
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path.rstrip("/"), "", ""))
 
@@ -125,6 +217,9 @@ class Settings:
     tenant_id: str = "local"
     actor_id: str = "local-owner"
     cloud_accounts_ready: bool = False
+    compatible_api_key: str | None = field(default=None, repr=False)
+    compatible_models: tuple[str, ...] = ("deepseek-chat", "deepseek-reasoner")
+    compatible_endpoint: str | None = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -168,6 +263,7 @@ class Settings:
             raise RuntimeError("Community deployment must use the community plan")
         if deployment_mode is DeploymentMode.CLOUD and plan is PlanId.COMMUNITY:
             raise RuntimeError("Cloud deployment must use a cloud plan")
+        raw_compatible_endpoint = os.getenv("PERSONAL_AI_OS_COMPATIBLE_ENDPOINT", "").strip()
         return cls(
             data_dir=data_dir,
             cors_origins=_csv(os.getenv("PERSONAL_AI_OS_CORS_ORIGINS", "http://localhost:3000")),
@@ -179,6 +275,13 @@ class Settings:
             default_model=os.getenv("PERSONAL_AI_OS_DEFAULT_MODEL", "gpt-5.1"),
             openai_api_key=os.getenv("PERSONAL_AI_OS_OPENAI_API_KEY") or None,
             anthropic_api_key=os.getenv("PERSONAL_AI_OS_ANTHROPIC_API_KEY") or None,
+            compatible_api_key=os.getenv("PERSONAL_AI_OS_COMPATIBLE_API_KEY") or None,
+            compatible_models=_csv(
+                os.getenv("PERSONAL_AI_OS_COMPATIBLE_MODELS", "deepseek-chat,deepseek-reasoner")
+            ),
+            compatible_endpoint=(
+                _compatible_endpoint(raw_compatible_endpoint) if raw_compatible_endpoint else None
+            ),
             ollama_enabled=_bool(os.getenv("PERSONAL_AI_OS_OLLAMA_ENABLED", "false")),
             ollama_models=_csv(
                 os.getenv("PERSONAL_AI_OS_OLLAMA_MODELS", "smollm2:135m-instruct-q2_K")

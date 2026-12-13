@@ -15,6 +15,20 @@ import {
 import { apiJson } from "@/lib/api";
 
 type Conversation = { id: string; title: string; project_id?: string; updated_at: string };
+type Project = { id: string; name: string; description: string };
+type ModelSettings = {
+  default_provider: string;
+  default_model: string;
+  providers: { id: string; configured: boolean; models: string[] }[];
+};
+
+const workspaceSteps = [
+  { title: "Scope a project", detail: "Give your work a home and a goal.", links: [{ href: "/projects", title: "Projects" }] },
+  { title: "Chat and use controlled tools", detail: "Review what is shared and approve external actions explicitly.", links: [{ href: "/chat", title: "Chat" }] },
+  { title: "Save memory and outcomes", detail: "Keep useful context and results with the project.", links: [{ href: "/memory", title: "Memory" }, { href: "/repository", title: "Outcomes" }] },
+  { title: "Verify and save a checkpoint", detail: "Review evidence and resume from saved state after a restart or model switch.", links: [{ href: "/projects", title: "Project controls" }] },
+];
+
 type Memory = { id: string };
 type RepositoryEvent = { id: string; summary: string; created_at: string };
 
@@ -40,28 +54,45 @@ export function HomeWorkspace() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [memoryCount, setMemoryCount] = useState(0);
   const [recentEvent, setRecentEvent] = useState<RepositoryEvent>();
-  const [connected, setConnected] = useState(true);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [settings, setSettings] = useState<ModelSettings>();
+  const [connection, setConnection] = useState<"loading" | "ready" | "partial" | "unavailable">("loading");
   const now = useMemo(() => new Date(), []);
 
   useEffect(() => {
     if (mobilePreview) {
-      setConnected(false);
+      setConnection("unavailable");
       return;
     }
-    void Promise.all([
-      apiJson<{ items: Conversation[] }>("/api/conversations"),
-      apiJson<{ items: Memory[] }>("/api/memory?status=active"),
-      apiJson<{ items: RepositoryEvent[] }>("/api/repository/timeline"),
-    ])
-      .then(([conversationData, memoryData, timelineData]) => {
-        setConversations(conversationData.items.slice(0, 3));
-        setMemoryCount(memoryData.items.length);
-        setRecentEvent(timelineData.items[0]);
-      })
-      .catch(() => setConnected(false));
+    const controller = new AbortController();
+    const options = { signal: controller.signal, cache: "no-store" } as const;
+    void Promise.allSettled([
+      apiJson<{ items: Conversation[] }>("/api/conversations", options),
+      apiJson<{ items: Memory[] }>("/api/memory?status=active", options),
+      apiJson<{ items: RepositoryEvent[] }>("/api/repository/timeline", options),
+      apiJson<{ items: Project[] }>("/api/projects", options),
+      apiJson<ModelSettings>("/api/settings", options),
+    ]).then(([conversationData, memoryData, timelineData, projectData, modelData]) => {
+      if (controller.signal.aborted) return;
+      if (conversationData.status === "fulfilled") setConversations(conversationData.value.items);
+      if (memoryData.status === "fulfilled") setMemoryCount(memoryData.value.items.length);
+      if (timelineData.status === "fulfilled") setRecentEvent(timelineData.value.items[0]);
+      if (projectData.status === "fulfilled") setProjects(projectData.value.items);
+      if (modelData.status === "fulfilled") setSettings(modelData.value);
+      const available = [conversationData, memoryData, timelineData, projectData, modelData]
+        .filter((result) => result.status === "fulfilled").length;
+      setConnection(available === 5 ? "ready" : available ? "partial" : "unavailable");
+    });
+    return () => controller.abort();
   }, []);
 
   const startHref = `/chat?new=1&mode=${mode}`;
+  const defaultProvider = settings?.providers.find((provider) => provider.id === settings.default_provider);
+  const defaultReady = defaultProvider?.configured && defaultProvider.models.includes(settings?.default_model ?? "");
+  const activeProjects = [...projects].sort((left, right) => {
+    const lastActive = (id: string) => Date.parse(conversations.find((item) => item.project_id === id)?.updated_at ?? "") || 0;
+    return lastActive(right.id) - lastActive(left.id);
+  }).slice(0, 3);
 
   return (
     <div className="mx-auto min-h-screen w-full max-w-[1040px] px-5 pb-8 pt-[max(22px,env(safe-area-inset-top))] sm:px-9 sm:pt-12 lg:px-12">
@@ -70,23 +101,23 @@ export function HomeWorkspace() {
           <span className="grid size-9 place-items-center rounded-full bg-accent-soft text-accent-hover"><Sparkles aria-hidden size={17} /></span>
           Personal AI OS
         </Link>
-        <Link href="/settings" aria-label="Open settings" className="grid size-10 place-items-center rounded-full border border-line bg-surface text-xs font-semibold text-accent-hover shadow-soft">You</Link>
+        <Link href="/settings" aria-label="Open settings" className="grid size-11 place-items-center rounded-full border border-line bg-surface text-xs font-semibold text-accent-hover shadow-soft">You</Link>
       </header>
 
-      <main className="pt-10 sm:pt-14">
+      <div className="pt-10 sm:pt-14">
         <p className="text-[13px] font-medium tracking-[0.01em] text-text-tertiary">
           {new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" }).format(now)}
         </p>
-        <h1 className="mt-2 text-[34px] font-medium leading-[1.08] tracking-[-0.045em] sm:text-[42px]">{greetingFor(now.getHours())}</h1>
+        <h1 className="mt-2 font-serif text-[2rem] font-normal leading-[1.12] tracking-[-0.028em] text-text-primary sm:text-[2.35rem]">{greetingFor(now.getHours())}</h1>
         <p className="mt-3 text-[15px] leading-6 text-text-secondary">What would you like to move forward?</p>
 
         <div className="relative mt-4 aspect-[16/7] min-h-[150px] w-full overflow-hidden rounded-[24px] sm:mt-6 sm:aspect-[2.65/1]">
-          <Image src="/assets/personal-ai-flow.png" alt="" fill priority sizes="(max-width: 768px) 100vw, 780px" className="object-cover" />
+          <Image src="/assets/personal-ai-flow.png" alt="" fill priority sizes="(max-width: 768px) 100vw, 780px" className="editorial-art object-cover" />
         </div>
 
         <section className="mx-auto -mt-2 max-w-[720px] sm:-mt-3" aria-labelledby="start-heading">
           <h2 id="start-heading" className="sr-only">Start a conversation</h2>
-          <Link href={startHref} className="flex min-h-14 w-full items-center justify-center gap-2 rounded-[18px] bg-text-primary px-5 text-[15px] font-medium text-surface-elevated transition hover:bg-accent-hover">
+          <Link href={startHref} className="button-ink min-h-14 w-full rounded-[18px] px-5 text-[15px]">
             {mode === "text" ? <MessageCircle aria-hidden size={18} /> : <Mic2 aria-hidden size={18} />}
             Start a conversation
           </Link>
@@ -97,7 +128,50 @@ export function HomeWorkspace() {
           <p className="mt-2 hidden text-center text-xs leading-5 text-text-tertiary sm:block">{mode === "text" ? "Write first. The title becomes a short summary after your first message." : "Voice starts only after you confirm microphone access."}</p>
         </section>
 
-        {!connected && <p className="mt-8 rounded-control border border-warning/25 bg-surface px-4 py-3 text-sm text-warning">The local service is offline. Your navigation still works, but saved context is temporarily unavailable.</p>}
+        <section className="panel mt-8 p-4 sm:p-5" aria-labelledby="readiness-title">
+          <h2 id="readiness-title" className="section-title">Environment &amp; model readiness</h2>
+          <div className="mt-3 flex flex-wrap gap-2" role="status">
+            <span className="chip">{connection === "ready" ? "Workspace connected" : connection === "loading" ? "Checking workspace" : connection === "partial" ? "Some workspace data unavailable" : "Workspace unavailable"}</span>
+            {settings && <span className="chip break-all">{defaultReady ? `Default model: ${settings.default_model}` : settings.providers.some((provider) => provider.configured) ? "Default model needs setup" : "No model configured"}</span>}
+            <span className="chip">{projects.length} projects</span>
+            <span className="chip">{memoryCount} active memories</span>
+          </div>
+          <p className="mt-2 text-sm text-text-secondary">Local workspace features do not need a model key. Model configuration does not verify a live request.</p>
+        </section>
+
+        <section className="mt-8" aria-labelledby="active-projects-title">
+          <h2 id="active-projects-title" className="section-title">Active projects</h2>
+          {activeProjects.length ? (
+            <div className="mt-3 grid items-start gap-3 lg:grid-cols-3">
+              {activeProjects.map((project) => (
+                <article key={project.id} className="panel min-w-0 p-4">
+                  <h3 className="break-words font-medium">{project.name}</h3>
+                  <p className="mt-1 break-words text-sm text-text-secondary">{project.description}</p>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    <Link href={`/chat?project=${encodeURIComponent(project.id)}`} className="button-quiet px-2">Continue chat</Link>
+                    <Link href={`/projects#${encodeURIComponent(project.id)}`} className="button-quiet px-2">Project controls</Link>
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : <p className="mt-2 text-sm text-text-secondary">{connection === "loading" ? "Loading projects…" : connection === "ready" ? "Create a project to start tracking work." : "Projects could not be loaded."}</p>}
+        </section>
+
+        <section className="panel mt-8 p-4 sm:p-5" aria-labelledby="workspace-guide-title">
+          <h2 id="workspace-guide-title" className="section-title">From project to checkpoint</h2>
+          <p className="mt-2 text-sm text-text-secondary">Models are replaceable. Your workspace stays yours.</p>
+          <ol className="mt-4 grid gap-3 sm:grid-cols-2">
+            {workspaceSteps.map((step, index) => (
+              <li key={step.title} className="rounded-control bg-surface-subtle p-3">
+                <h3 className="font-medium">{index + 1}. {step.title}</h3>
+                <p className="mt-1 text-sm text-text-secondary">{step.detail}</p>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {step.links.map((link) => <Link key={link.href} href={link.href} className="button-quiet px-2">{link.title}</Link>)}
+                </div>
+              </li>
+            ))}
+          </ol>
+        </section>
 
         <div className="mt-7 divide-y divide-line border-y border-line sm:mt-12">
           <Link href="/chat" className="group flex min-h-[72px] items-center gap-4 py-3 sm:min-h-[78px]">
@@ -116,7 +190,7 @@ export function HomeWorkspace() {
             <ArrowRight aria-hidden className="text-text-tertiary transition-transform group-hover:translate-x-1" size={18} />
           </Link>
         </div>
-      </main>
+      </div>
     </div>
   );
 }
