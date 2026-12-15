@@ -22,22 +22,32 @@ test("reload during a pending restore keeps the conversation", async ({ page }) 
   await expect(page.getByText(reply)).toBeVisible();
   const id = await marker(page);
   expect(id).toBeTruthy();
-  let release!: () => void;
-  const pending = new Promise<void>((resolve) => { release = resolve; });
-  const route = "**/api/conversations/" + id;
-  await page.route(route, async (request) => {
-    await pending;
-    await request.continue().catch(() => { /* The old document may already be gone. */ });
-  }, { times: 1 });
-  const started = page.waitForRequest(route);
-  try {
-    await page.goto("/chat", { waitUntil: "domcontentloaded" });
-    await started;
-    await page.reload();
-  } finally {
-    release();
-  }
+  const detailPath = "/api/conversations/" + id;
+  let intercepted!: () => void;
+  const pending = new Promise<void>((resolve) => { intercepted = resolve; });
+  let first = true;
+  // Keep routing stable across navigation. Interrupt only the old document's
+  // restore as soon as reload starts, before the new app checks its session.
+  await page.route("**" + detailPath, async (route) => {
+    if (!first) return route.continue();
+    first = false;
+    const navigating = page.waitForRequest((request) =>
+      request.isNavigationRequest() && request.frame() === page.mainFrame() &&
+      new URL(request.url()).pathname === "/chat",
+    );
+    intercepted();
+    await navigating;
+    await route.abort("aborted");
+  });
+  await page.goto("/chat", { waitUntil: "domcontentloaded" });
+  await pending;
+  const restored: number[] = [];
+  page.on("response", (response) => {
+    if (new URL(response.url()).pathname === detailPath) restored.push(response.status());
+  });
+  await page.reload();
   await expect(page.getByText(reply)).toBeVisible();
+  expect(restored).toContain(200);
   expect(await marker(page)).toBe(id);
   await page.reload();
   await expect(page.getByText(reply)).toBeVisible();
