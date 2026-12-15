@@ -27,7 +27,7 @@ import { ActivityPanel } from "@/components/activity-panel";
 import { ModelSelector, type ProviderOption } from "@/components/model-selector";
 import { RichMessage } from "@/components/rich-message";
 import { ErrorState } from "@/components/ui-states";
-import { apiJson, notifyAuthRequired, requestHeaders, type SseEvent, streamSse } from "@/lib/api";
+import { ApiResponseError, apiJson, notifyAuthRequired, requestHeaders, type SseEvent, streamSse } from "@/lib/api";
 import { useExperienceMode } from "@/lib/experience-mode";
 import { focusableSelector, trapFocus } from "@/lib/focus";
 
@@ -85,6 +85,7 @@ export function ChatWorkspace() {
   const [trace, setTrace] = useState<SseEvent[]>([]);
   const [running, setRunning] = useState(false);
   const [loadingConversation, setLoadingConversation] = useState(false);
+  const conversationLoad = useRef(0);
   const [apiError, setApiError] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [mode, setMode] = useState<"text" | "live">("text");
@@ -176,7 +177,7 @@ export function ChatWorkspace() {
           ? (savedConversation?.project_id === requestedProject ? savedId : conversationData.items.find((item) => item.project_id === requestedProject)?.id)
           : savedId;
         if (nextId) {
-          try { await openConversation(nextId); } catch { window.localStorage.removeItem(ACTIVE_CONVERSATION_KEY); }
+          await openConversation(nextId, { savedId, cancelled: () => cancelled });
         }
       })
       .catch(() => {
@@ -299,10 +300,14 @@ export function ChatWorkspace() {
     return data.items;
   }
 
-  async function openConversation(id: string) {
+  async function openConversation(id: string, restore?: { savedId: string | null; cancelled: () => boolean }) {
+    const load = ++conversationLoad.current;
+    const isCurrent = () => load === conversationLoad.current &&
+      (!restore || (!restore.cancelled() && window.localStorage.getItem(ACTIVE_CONVERSATION_KEY) === restore.savedId));
     setLoadingConversation(true);
     try {
       const detail = await apiJson<ConversationDetail>(`/api/conversations/${id}`);
+      if (!isCurrent()) return;
       setConversationId(detail.conversation.id);
       setProvider(detail.conversation.provider);
       setModel(detail.conversation.model);
@@ -312,11 +317,22 @@ export function ChatWorkspace() {
       if (historyOpen) closeHistory();
       else setHistoryOpen(false);
       window.localStorage.setItem(ACTIVE_CONVERSATION_KEY, detail.conversation.id);
-    } finally { setLoadingConversation(false); }
+    } catch (error) {
+      if (!restore) throw error;
+      // A reload can cancel fetch while the saved conversation is still valid.
+      if (error instanceof ApiResponseError && (error.status === 404 || error.status === 410) &&
+          id === restore.savedId && isCurrent()) {
+        window.localStorage.removeItem(ACTIVE_CONVERSATION_KEY);
+      }
+    } finally {
+      if (load === conversationLoad.current && !restore?.cancelled()) setLoadingConversation(false);
+    }
   }
 
   async function createConversation() {
     if (!model || running) return undefined;
+    conversationLoad.current++;
+    setLoadingConversation(false);
     const created = await apiJson<Conversation>("/api/conversations", { method: "POST", body: JSON.stringify({ provider, model, project_id: project, title: "New conversation" }) });
     setConversationId(created.id);
     setMessages([]);
