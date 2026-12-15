@@ -57,10 +57,10 @@ If the Python dependencies are already installed, run:
 .\.venv\Scripts\python.exe scripts\release-provider-smoke.py --provider openai --no-key-only
 ```
 
-This starts an isolated temporary API runtime with provider credentials stripped, verifies the
-`v0.3.0` release-candidate health contract, confirms the selected provider remains unconfigured, and confirms secret
-values are not exposed through Settings. It makes no billable model call and deletes its temporary
-runtime data when complete.
+The check starts a temporary API instance without provider credentials. It compares the version
+returned by `/health` with the version expected by the [smoke test](scripts/release-provider-smoke.py)
+in the same checkout. It also checks that the selected provider is unconfigured and that Settings
+hides secret values. It makes no billable model call and removes the temporary data when it finishes.
 
 ## Before opening a change
 
