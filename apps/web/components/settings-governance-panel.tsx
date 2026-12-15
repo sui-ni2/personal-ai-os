@@ -8,7 +8,18 @@ import { useExperienceMode } from "@/lib/experience-mode";
 type ProjectOption = { id: string; name: string };
 type Provider = { id: string; configured: boolean; models: string[] };
 type Usage = { items: { provider: string; model: string; requests: number; input_tokens: number; output_tokens: number; token_precision: string; cost_precision: string; latency_ms: number }[] };
-type Budget = { policies: { period: string; limit_tokens: number; used_tokens: number; warn: boolean; blocked: boolean }[] };
+type BudgetPolicy = {
+  scope_type: "tenant" | "project";
+  period: string;
+  period_ends_at?: string;
+  limit_tokens: number;
+  used_tokens: number;
+  reserved_tokens: number;
+  warn: boolean;
+  blocked: boolean;
+};
+type Budget = { policies: BudgetPolicy[] };
+type Reading<T> = T | "loading" | "unavailable";
 type Routing = { policy: "STRICT_PROVIDER" | "FALLBACK_ALLOWED" | "ASK_BEFORE_FALLBACK"; fallback_provider?: string; fallback_model?: string };
 type DoctorReport = {
   report: string;
@@ -20,6 +31,25 @@ type DoctorReport = {
   recovery?: { metadata_file_count: number; details_exposed: boolean };
 };
 type DoctorGuidance = { title: string; steps: string[] };
+
+function BudgetRow({ item }: { item: BudgetPolicy }) {
+  const label = `${item.scope_type === "tenant" ? "Workspace" : "Project"} ${item.period}`;
+  const remaining = Math.max(0, item.limit_tokens - item.used_tokens - item.reserved_tokens);
+  const percent = Math.floor(remaining * 100 / item.limit_tokens);
+  const end = item.period_ends_at && Number.isFinite(Date.parse(item.period_ends_at))
+    ? new Date(item.period_ends_at).toISOString().slice(0, 16).replace("T", " ") : null;
+  return (
+    <div className="mt-3 space-y-1 text-xs">
+      <p className={item.blocked ? "text-danger" : item.warn ? "text-warning" : "text-text-secondary"}>
+        {label} · {remaining && percent === 0 ? "<1" : percent}% remaining
+        {item.blocked ? " · requests stopped" : item.warn ? " · warning threshold reached" : ""}
+      </p>
+      <meter className="block w-full" aria-label={`${label} budget remaining`} min={0} max={item.limit_tokens} value={remaining} />
+      <p className="text-text-secondary">{item.used_tokens} used · {item.reserved_tokens} reserved · {item.limit_tokens} estimated token limit</p>
+      {end && <p className="text-text-secondary">Period ends <time dateTime={item.period_ends_at}>{end} UTC</time></p>}
+    </div>
+  );
+}
 
 function isRedactedDoctorReport(report: DoctorReport): boolean {
   return report?.report === "personal-ai-os-doctor-browser-v1"
@@ -84,8 +114,8 @@ export function SettingsGovernancePanel({ providers }: { providers: Provider[] }
   const [budgetProject, setBudgetProject] = useState("general");
   const [budgetRevision, setBudgetRevision] = useState(0);
   const [budgetError, setBudgetError] = useState("");
-  const [usage, setUsage] = useState<Usage>({ items: [] });
-  const [budget, setBudget] = useState<Budget>({ policies: [] });
+  const [usage, setUsage] = useState<Reading<Usage>>("loading");
+  const [budget, setBudget] = useState<Reading<Budget>>("loading");
   const [routing, setRouting] = useState<Routing>({ policy: "STRICT_PROVIDER" });
   const [period, setPeriod] = useState("daily");
   const [limitTokens, setLimitTokens] = useState("100000");
@@ -123,15 +153,14 @@ export function SettingsGovernancePanel({ providers }: { providers: Provider[] }
     const controller = new AbortController();
     const search = `?project_id=${encodeURIComponent(budgetProject)}`;
     const options = { signal: controller.signal, cache: "no-store" } as const;
-    setUsage({ items: [] });
-    setBudget({ policies: [] });
-    void Promise.all([apiJson<Usage>(`/api/usage${search}`, options), apiJson<Budget>(`/api/budgets${search}`, options)])
-      .then(([nextUsage, nextBudget]) => {
-        if (controller.signal.aborted) return;
-        setUsage(nextUsage);
-        setBudget(nextBudget);
-      })
-      .catch(() => { /* Core settings remain usable without these optional reads. */ });
+    setUsage("loading");
+    setBudget("loading");
+    void apiJson<Usage>(`/api/usage${search}`, options)
+      .then((value) => { if (!controller.signal.aborted) setUsage(value); })
+      .catch(() => { if (!controller.signal.aborted) setUsage("unavailable"); });
+    void apiJson<Budget>(`/api/budgets${search}`, options)
+      .then((value) => { if (!controller.signal.aborted) setBudget(value); })
+      .catch(() => { if (!controller.signal.aborted) setBudget("unavailable"); });
     return () => controller.abort();
   }, [budgetProject, budgetRevision]);
 
@@ -257,9 +286,25 @@ export function SettingsGovernancePanel({ providers }: { providers: Provider[] }
             {eraseFields}
           </details>
         ) : eraseFields}</article>
-        <article className="panel p-4 sm:p-5"><div className="flex items-center gap-2"><WalletCards aria-hidden size={17} className="text-text-tertiary" /><h3 className="text-[15px] font-medium">Usage & budget</h3></div><p className="mt-2 text-xs leading-5 text-text-secondary">Token figures are estimated unless a provider supplies reliable usage. Provider cost is shown as unknown until it is reliable; it is never presented as a bill.</p>{usage.items.length ? <dl className="mt-4 space-y-2 text-sm">{usage.items.map((item, idx) => <div key={`${item.provider}-${item.model}-${item.token_precision}-${idx}`} className="flex justify-between gap-3 rounded-small bg-surface-subtle px-3 py-2"><dt>{item.provider} / {item.model}</dt><dd className="text-text-secondary">{item.requests} requests · {item.input_tokens + item.output_tokens} {item.token_precision.toLowerCase()} tokens</dd></div>)}</dl> : <p className="mt-4 text-sm text-text-tertiary">No usage recorded yet.</p>}<form className="mt-4 grid gap-2 sm:grid-cols-2" onSubmit={saveBudget}><label className="text-xs font-medium text-text-secondary sm:col-span-2">Budget project<select className="field mt-1 w-full" value={budgetProject} disabled={saving} onChange={(event) => { setBudgetProject(event.target.value); setSaved(""); setBudgetError(""); }}>
+        <article className="panel p-4 sm:p-5"><div className="flex items-center gap-2"><WalletCards aria-hidden size={17} className="text-text-tertiary" /><h3 className="text-[15px] font-medium">Usage & budget</h3></div>
+          <p className="mt-2 text-xs leading-5 text-text-secondary">Token figures are estimated unless a provider supplies reliable usage. Provider cost is shown as unknown until it is reliable; it is never presented as a bill.</p>
+          {usage === "loading" ? <p role="status">Loading usage…</p>
+            : usage === "unavailable" ? <p role="status">Usage unavailable.</p>
+            : usage.items.length ? <dl className="mt-4 space-y-2 text-sm">{usage.items.map((item, idx) => <div key={`${item.provider}-${item.model}-${item.token_precision}-${idx}`} className="flex justify-between gap-3 rounded-small bg-surface-subtle px-3 py-2"><dt>{item.provider} / {item.model}</dt><dd className="text-text-secondary">{item.requests} requests · {item.input_tokens + item.output_tokens} {item.token_precision.toLowerCase()} tokens</dd></div>)}</dl> : <p className="mt-4 text-sm text-text-tertiary">No usage recorded yet.</p>}
+          <form className="mt-4 grid gap-2 sm:grid-cols-2" onSubmit={saveBudget}><label className="text-xs font-medium text-text-secondary sm:col-span-2">Budget project<select className="field mt-1 w-full" value={budgetProject} disabled={saving} onChange={(event) => { setBudgetProject(event.target.value); setSaved(""); setBudgetError(""); }}>
           {projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select></label><select className="field" aria-label="Budget period" value={period} onChange={(event) => setPeriod(event.target.value)}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select><input className="field" aria-label="Estimated token limit" type="number" min="1" value={limitTokens} onChange={(event) => setLimitTokens(event.target.value)} /><button className="button-secondary" disabled={saving}>{saving ? "Saving…" : "Set hard limit"}</button></form>{budgetError && <p role="alert" className="mt-2 text-sm text-danger">{budgetError}</p>}{budget.policies.map((item) => <p key={item.period} className={`mt-2 text-xs ${item.blocked ? "text-danger" : item.warn ? "text-warning" : "text-text-tertiary"}`}>{item.period}: {item.used_tokens}/{item.limit_tokens} estimated tokens{item.blocked ? " · requests stopped" : ""}</p>)}</article>
+        </select></label><select className="field" aria-label="Budget period" value={period} onChange={(event) => setPeriod(event.target.value)}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select><input className="field" aria-label="Estimated token limit" type="number" min="1" value={limitTokens} onChange={(event) => setLimitTokens(event.target.value)} /><button className="button-secondary" disabled={saving}>{saving ? "Saving…" : "Set hard limit"}</button></form>{budgetError && <p role="alert" className="mt-2 text-sm text-danger">{budgetError}</p>}
+          {budget === "loading" ? <p role="status">Loading budget…</p>
+            : budget === "unavailable" ? <p role="status">Budget status unavailable.</p>
+            : budget.policies.length > 0 && (
+              <>
+                <p className="mt-4 text-xs text-text-secondary">Local estimates after reservations, not provider quotas. Active reservations may carry over.</p>
+                {budget.policies.map((item) => <BudgetRow key={`${item.scope_type}-${item.period}`} item={item} />)}
+              </>
+            )}
+          <button type="button" className="button-quiet mt-2" onClick={() => setBudgetRevision((value) => value + 1)}
+            disabled={saving || usage === "loading" || budget === "loading"}>Refresh usage &amp; budget</button>
+        </article>
         <article className="panel p-4 sm:p-5"><h3 className="text-[15px] font-medium">Provider routing</h3><p className="mt-2 text-xs leading-5 text-text-secondary">Fallback preserves authorized workspace context only. Any tool action stays on the selected provider and requires a new confirmation.</p><form className="mt-4 grid gap-3" onSubmit={saveRouting}><label className="text-xs font-medium text-text-secondary">Policy<select className="field mt-1.5 w-full" value={routing.policy} onChange={(event) => setRouting((current) => ({ ...current, policy: event.target.value as Routing["policy"] }))}><option value="STRICT_PROVIDER">Strict provider</option><option value="FALLBACK_ALLOWED">Fallback allowed</option><option value="ASK_BEFORE_FALLBACK">Ask before fallback</option></select></label>{routing.policy !== "STRICT_PROVIDER" && <div className="grid gap-2 sm:grid-cols-2"><label className="text-xs font-medium text-text-secondary">Fallback service<select className="field mt-1.5 w-full" value={routing.fallback_provider || ""} onChange={(event) => { const next = configured.find((item) => item.id === event.target.value); setRouting((current) => ({ ...current, fallback_provider: event.target.value || undefined, fallback_model: next?.models[0] })); }}><option value="">Choose service</option>{configured.map((item) => <option key={item.id} value={item.id}>{item.id}</option>)}</select></label><label className="text-xs font-medium text-text-secondary">Fallback model<select className="field mt-1.5 w-full" value={routing.fallback_model || ""} onChange={(event) => setRouting((current) => ({ ...current, fallback_model: event.target.value || undefined }))}><option value="">Choose model</option>{configured.find((item) => item.id === routing.fallback_provider)?.models.map((model) => <option key={model} value={model}>{model}</option>)}</select></label></div>}<button className="button-secondary" disabled={saving}>{saving ? "Saving…" : "Save routing"}</button></form></article>
         <article className="panel p-4 sm:p-5 lg:col-span-2"><div className="flex items-center gap-2"><DatabaseBackup aria-hidden size={17} className="text-text-tertiary" /><h3 className="text-[15px] font-medium">Backup, restore & diagnostics</h3></div><p className="mt-2 text-sm leading-6 text-text-secondary">Before a restore or update, create a verified data backup. Backup archives never include provider credentials. Doctor reports database integrity, migration status, safe configuration booleans, and recovery metadata counts without exposing their contents.</p><div className="mt-3 flex flex-wrap gap-3"><a className="button-quiet px-0 text-accent-hover" href="https://github.com/sui-ni2/personal-ai-os/blob/main/docs/transfer-and-backup.md">Backup & restore guide</a><a className="button-quiet px-0 text-accent-hover" href="https://github.com/sui-ni2/personal-ai-os/blob/main/docs/windows-distribution.md">Windows update & rollback</a><button type="button" className="button-quiet px-0 text-accent-hover" onClick={() => void inspectDoctor()} disabled={lifecycleBusy}><HeartPulse aria-hidden size={15} />Check local setup</button><button type="button" className="button-quiet px-0 text-accent-hover" onClick={() => void downloadDoctorReport()} disabled={lifecycleBusy}><Download aria-hidden size={15} />Download safe Doctor report</button><span className="text-xs text-text-tertiary">Windows signing, Docker, physical devices, and screen readers remain separate external checks.</span></div>{doctorReview && <div className="mt-4 rounded-control bg-surface-subtle p-4 text-sm" role="status" aria-label="Local setup guidance" aria-live="polite"><h4 className="font-medium">{doctorReview.title}</h4><ul className="mt-2 list-disc space-y-2 pl-5 text-text-secondary">{doctorReview.steps.map((step) => <li key={step}>{step}</li>)}</ul></div>}</article>
       </div>

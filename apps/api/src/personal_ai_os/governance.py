@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from calendar import monthrange
 from datetime import datetime, timedelta, timezone
 from math import ceil
 from typing import Any
@@ -43,6 +44,12 @@ def _period_start(period: str, now: datetime | None = None) -> datetime:
     if period == "monthly":
         return value.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
     raise ValueError(f"Unsupported budget period: {period}")
+
+
+def _period_end(period: str, start: datetime) -> datetime:
+    if period == "monthly":
+        return start + timedelta(days=monthrange(start.year, start.month)[1])
+    return start + timedelta(days={"daily": 1, "weekly": 7}[period])
 
 
 class GovernanceService:
@@ -254,15 +261,16 @@ class GovernanceService:
     def budget_status(self, project_id: str, *, upcoming_tokens: int = 0) -> dict[str, Any]:
         policies = []
         blocked = False
-        now = _iso()
+        instant = _now()
+        now = _iso(instant)
         with self.database.connect() as connection:
             for row in self._budget_rows(project_id, connection):
-                start = _period_start(row["period"]).isoformat()
+                start = _period_start(row["period"], instant)
                 constraint, params = self._scope_matches(row["scope_type"], project_id)
                 spent = connection.execute(
                     "SELECT COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS total FROM usage_ledger "
                     "WHERE tenant_id = ? AND created_at >= ?" + constraint,
-                    (self.database.tenant_id, start, *params),
+                    (self.database.tenant_id, start.isoformat(), *params),
                 ).fetchone()["total"]
                 reserved = self._reserved_tokens(connection, row["scope_type"], project_id, now=now)
                 projected = int(spent) + reserved + upcoming_tokens
@@ -271,6 +279,7 @@ class GovernanceService:
                 policies.append({
                     "scope_type": row["scope_type"], "scope_id": row["scope_id"], "period": row["period"],
                     "limit_tokens": row["limit_tokens"], "warn_percent": row["warn_percent"], "hard_limit": bool(row["hard_limit"]),
+                    "period_ends_at": _period_end(row["period"], start).isoformat(),
                     "used_tokens": int(spent), "reserved_tokens": reserved, "projected_tokens": projected,
                     "warn": projected * 100 >= row["limit_tokens"] * row["warn_percent"], "blocked": policy_blocked,
                     "token_precision": "ESTIMATED",
