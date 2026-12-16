@@ -34,6 +34,15 @@ export function notifyAuthRequired(path: string, status: number) {
   }
 }
 
+export class ApiResponseError extends Error {
+  readonly status: number;
+
+  constructor(status: number) {
+    super(`Request failed (${status})`);
+    this.status = status;
+  }
+}
+
 export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, {
     ...init,
@@ -41,7 +50,7 @@ export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!response.ok) {
     notifyAuthRequired(path, response.status);
-    throw new Error(`Request failed (${response.status})`);
+    throw new ApiResponseError(response.status);
   }
   return response.json() as Promise<T>;
 }
