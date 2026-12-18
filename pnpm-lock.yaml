@@ -25,8 +25,8 @@ importers:
   apps/web:
     dependencies:
       '@vinext/cloudflare':
-        specifier: 1.1.1
-        version: 1.1.1(2c72b0dc57f48134820a0acd4b430b64)
+        specifier: 1.5.1
+        version: 1.5.1(2c72b0dc57f48134820a0acd4b430b64)
       lucide-react:
         specifier: ^1.91.0
         version: 1.91.0(@types/react@19.3.0)(react@19.3.1)
@@ -140,8 +140,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@cloudflare/workers-response-store@1.1.1':
-    resolution: {integrity: sha512-znmQM3KtRBAly/zu+g4PyFq7ajy/UVYTtTLHaDIoNKBCkFpRhgC3RU/9tIuhVz2ftb0XoKgIO7Jh9zR18uJogw==}
+  '@cloudflare/workers-response-store@1.2.1':
+    resolution: {integrity: sha512-fJ1oqoMXb0N+WygOd1+lzIEJFHkXqnzmNW+VRVuXYePJLdUuc0NOpgR1YwuVIjF1L6mibWBbOKT8Kytbn/QWqg==}
     engines: {node: '>=22'}
 
   '@cspotcode/source-map-support@0.8.1':
@@ -909,14 +909,14 @@ packages:
     resolution: {integrity: sha512-/iYJ34PDu4lty1TXdL86qHEw8viveHTllG1PWLuJX8tSFfqKL7kyVJeUORJmQ250bHB0h+alcalXUlza3c/NSA==}
     engines: {node: '>=22'}
 
-  '@vinext/cloudflare@1.1.1':
-    resolution: {integrity: sha512-aFhTOhLAQUfNxk5EF94ZZYKkJz6YPeT3AXwXh//4ra1KkqeSL5RxgJxPgmuLe8whzMzHcrJX/8FZAZDyYsNF0g==}
+  '@vinext/cloudflare@1.5.1':
+    resolution: {integrity: sha512-g7Uh9sRlCyF70YaA25R9WDiCz2xDbfIaH2lEmKS+Qx0N8Ht+1iWAVVKumBXLBtZ/jIBq18YD6zRZ33t4+zTkeQ==}
     engines: {node: '>=22'}
     hasBin: true
     peerDependencies:
       '@cloudflare/vite-plugin': '*'
       cf: '*'
-      vinext: ^1.2.0
+      vinext: ^1.4.8
     peerDependenciesMeta:
       '@cloudflare/vite-plugin':
         optional: true
@@ -2041,7 +2041,7 @@ snapshots:
   '@cloudflare/workerd-windows-64@1.20261023.1':
     optional: true
 
-  '@cloudflare/workers-response-store@1.1.1': {}
+  '@cloudflare/workers-response-store@1.2.1': {}
 
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
@@ -2556,9 +2556,9 @@ snapshots:
     transitivePeerDependencies:
       - '@types/node'
 
-  '@vinext/cloudflare@1.1.1(2c72b0dc57f48134820a0acd4b430b64)':
+  '@vinext/cloudflare@1.5.1(2c72b0dc57f48134820a0acd4b430b64)':
     dependencies:
-      '@cloudflare/workers-response-store': 1.1.1
+      '@cloudflare/workers-response-store': 1.2.1
       vinext: 1.4.8(@types/node@24.13.6)(@vitejs/plugin-react@6.1.1(vite@8.3.7(@types/node@24.13.6)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.2)))(@vitejs/plugin-rsc@0.5.38(react-dom@19.3.1(react@19.3.1))(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.111.1(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.31)(sharp@0.35.6(@types/node@24.13.6))))(react@19.3.1)(vite@8.3.7(@types/node@24.13.6)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.2)))(next@16.4.5(@playwright/test@1.63.0)(@types/node@24.13.6)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react-server-dom-webpack@19.3.1(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(webpack@5.111.1(esbuild@0.28.2)(lightningcss@1.33.0)(postcss@8.5.31)(sharp@0.35.6(@types/node@24.13.6))))(react@19.3.1)(vite@8.3.7(@types/node@24.13.6)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.2))
     optionalDependencies:
       '@cloudflare/vite-plugin': 1.66.0(@types/node@24.13.6)(vite@8.3.7(@types/node@24.13.6)(esbuild@0.28.2)(jiti@1.21.7)(terser@5.51.2))(workerd@1.20261023.1)(wrangler@4.155.0(@types/node@24.13.6))
