@@ -124,7 +124,7 @@ volume. Do not change the port binding to a public interface while authenticatio
 
 ### Windows source checkout
 
-Prerequisites: Node.js 20+ with pnpm 11, and Python 3.11+.
+Prerequisites: Node.js 22.13.0 or newer (Node.js 24 recommended), pnpm 11, and Python 3.11+.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1
