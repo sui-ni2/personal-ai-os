@@ -39,7 +39,7 @@ want to delete that local data volume.
 
 ### Windows source checkout
 
-On Windows with Python 3.11+, Node.js 20+, and pnpm 11 installed:
+On Windows with Python 3.11+, Node.js 22.19.0+ (24 recommended), and pnpm 11 installed:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1
@@ -73,7 +73,7 @@ hides secret values. It makes no billable model call and removes the temporary d
 
 ## Local source setup
 
-Prerequisites are Node.js 20 or newer with pnpm 11 and Python 3.11 or newer.
+Prerequisites are Node.js 22.19.0 or newer (24 recommended) with pnpm 11 and Python 3.11 or newer.
 
 On Windows, prefer the verified bootstrap above. For a manual setup:
 

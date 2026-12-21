@@ -17,7 +17,7 @@ Keep that SHA for your report. Choose one startup path:
 | Environment | Install / start | Open app |
 | --- | --- | --- |
 | Docker Desktop or Docker Engine with Compose | `docker compose up --build -d` | `http://127.0.0.1:8080` |
-| Windows source, without Docker | Commands below; requires Python 3.11+, Node.js 20+, pnpm 11 | `http://localhost:3000` |
+| Windows source, without Docker | Commands below; requires Python 3.11+, Node.js 22.19.0+ (24 recommended), pnpm 11 | `http://localhost:3000` |
 
 On Windows, install dependencies once from the checkout root:
 
@@ -80,6 +80,8 @@ Reload the app. Find the same project, open **Control**, and confirm the Task ed
 If **Restart recovery** offers **Preview recovery**, inspect it before choosing **Confirm and resume**. A clean close may offer no recovery; that is expected and does not invalidate the persistence check. A page reload alone is not a service restart.
 
 ## Report the result
+
+For a quick report, [reply on issue #7](https://github.com/sui-ni2/personal-ai-os/issues/7) with your OS, commit SHA, startup method, and what survived the restart. If you stopped early, tell us which step blocked you. Use synthetic notes and omit credentials, logs with secrets, and private project content.
 
 Use the [short external test packet](external-test-packet.md) to report success, a partial path, or the exact step that failed. No-key persistence can succeed while the full chat workflow remains partial. This guide and maintainer/CI runs do not establish independent adoption.
 
