@@ -48,7 +48,7 @@ Do not change the port binding to a public interface while authentication is dis
 
 ## Windows: prepare a fresh checkout in one command
 
-Prerequisites are Python 3.11+, Node.js 20+, and pnpm 11. The bootstrap does not install system runtimes, does not add a provider credential, and never overwrites an existing `.env` file.
+Prerequisites are Python 3.11+, Node.js 22.19.0+ (24 recommended), and pnpm 11. The bootstrap does not install system runtimes, does not add a provider credential, and never overwrites an existing `.env` file.
 
 From the repository root, run:
 
