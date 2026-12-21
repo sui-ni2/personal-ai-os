@@ -18,6 +18,7 @@ $backupRoot = Join-Path $installRoot "backups"
 $metadataPath = Join-Path $installRoot "installation.json"
 $updateStatePath = Join-Path $installRoot "update-state.json"
 $composeProject = "personal-ai-os"
+$volumeOverride = Join-Path $installRoot "recovery-volume.json"
 
 function Assert-SafeInstallPath {
     $profileRoot = [IO.Path]::GetFullPath($env:USERPROFILE)
@@ -82,9 +83,18 @@ function Get-Distribution {
     [pscustomobject]@{ Staging = $staging; Manifest = $manifest; ApplicationArchive = $applicationArchive }
 }
 
+function Get-ComposeArguments {
+    $result = @("--project-name", $composeProject, "--file", (Join-Path $applicationRoot "compose.yaml"))
+    if (Test-Path -LiteralPath $volumeOverride -PathType Leaf) {
+        $result += @("--file", $volumeOverride)
+    }
+    return $result
+}
+
 function Invoke-Compose {
     param([string[]]$Arguments)
-    & docker compose --project-name $composeProject --file (Join-Path $applicationRoot "compose.yaml") @Arguments
+    $composeArgs = Get-ComposeArguments
+    & docker compose @composeArgs @Arguments
     if ($LASTEXITCODE -ne 0) { throw "Docker Compose failed: $($Arguments -join ' ')" }
 }
 
@@ -108,13 +118,14 @@ function Invoke-HealthCheck {
 
 function Save-DataBackup {
     param([string]$Destination)
-    $containerId = (& docker compose --project-name $composeProject --file (Join-Path $applicationRoot "compose.yaml") ps -q personal-ai-os).Trim()
+    $composeArgs = Get-ComposeArguments
+    $containerId = (& docker compose @composeArgs ps -q personal-ai-os).Trim()
     if (-not $containerId) { throw "Cannot create a consistent update backup because the current runtime is not running." }
     $helper = Join-Path $applicationRoot "scripts\backup-data.py"
     if (-not (Test-Path -LiteralPath $helper)) { throw "Current application does not include the backup helper." }
     & docker cp $helper "$containerId`:/tmp/personal-ai-os-backup.py"
     if ($LASTEXITCODE -ne 0) { throw "Could not stage the backup helper in the runtime." }
-    $insidePath = (& docker compose --project-name $composeProject --file (Join-Path $applicationRoot "compose.yaml") exec -T personal-ai-os python /tmp/personal-ai-os-backup.py --data-dir /data --output-dir /tmp).Trim()
+    $insidePath = (& docker compose @composeArgs exec -T personal-ai-os python /tmp/personal-ai-os-backup.py --data-dir /data --output-dir /tmp).Trim()
     if ($LASTEXITCODE -ne 0 -or -not $insidePath) { throw "Data backup failed before update." }
     & docker cp "$containerId`:$insidePath" $Destination
     if ($LASTEXITCODE -ne 0) { throw "Could not copy the verified data backup from the runtime." }
@@ -122,19 +133,26 @@ function Save-DataBackup {
 }
 
 function Restore-DataBackup {
-    param([string]$Archive)
-    if (-not (Test-Path -LiteralPath $Archive -PathType Leaf)) { throw "Rollback data backup was not found: $Archive" }
-    $containerId = (& docker compose --project-name $composeProject --file (Join-Path $applicationRoot "compose.yaml") ps -q personal-ai-os).Trim()
-    if (-not $containerId) { throw "The restored runtime is not running, so its compatible data snapshot cannot be applied." }
-    $helper = Join-Path $applicationRoot "scripts\restore-data.py"
-    if (-not (Test-Path -LiteralPath $helper)) { throw "Restored application does not include the restore helper." }
-    & docker cp $helper "$containerId`:/tmp/personal-ai-os-restore.py"
-    if ($LASTEXITCODE -ne 0) { throw "Could not stage the restore helper in the runtime." }
-    & docker cp $Archive "$containerId`:/tmp/personal-ai-os-rollback.zip"
-    if ($LASTEXITCODE -ne 0) { throw "Could not stage the compatible data backup in the runtime." }
-    & docker compose --project-name $composeProject --file (Join-Path $applicationRoot "compose.yaml") exec -T personal-ai-os python /tmp/personal-ai-os-restore.py /tmp/personal-ai-os-rollback.zip --data-dir /data
-    if ($LASTEXITCODE -ne 0) { throw "Compatible data restore failed during rollback." }
-    Invoke-Compose -Arguments @("restart")
+    param([string]$Archive, [string]$RecoveryApp)
+    $helper = Join-Path $RecoveryApp "scripts\restore-data.py"
+    foreach ($file in @($Archive, $helper)) {
+        if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing recovery input: $file" }
+    }
+    # No application process runs during restore. Keep the original volume untouched.
+    $volumeName = "personal-ai-os-recovery-" + [Guid]::NewGuid().ToString("N")
+    $pending = Join-Path $backupRoot ($volumeName + ".json")
+    $config = @{ volumes = @{ personal_ai_os_data = @{ name = $volumeName } } }
+    Write-AtomicJson -Path $pending -Value $config
+    $composeFile = Join-Path $applicationRoot "compose.yaml"
+    $restoreArgs = @(
+        "compose", "--project-name", $composeProject, "--file", $composeFile, "--file", $pending,
+        "run", "--rm", "--no-deps", "--build", "-T", "--entrypoint", "python",
+        "--volume", ("${helper}:/tmp/restore.py:ro"), "--volume", ("${Archive}:/tmp/snapshot.zip:ro"),
+        "personal-ai-os", "/tmp/restore.py", "/tmp/snapshot.zip", "--data-dir", "/data", "--empty-volume"
+    )
+    & docker @restoreArgs
+    if ($LASTEXITCODE -ne 0) { throw "Offline restore failed. Original volume retained. Inspect $pending" }
+    Write-AtomicJson -Path $volumeOverride -Value $config
 }
 
 function Start-InstalledRuntime {
@@ -165,17 +183,18 @@ if ($Action -eq "Status") {
 if ($Action -eq "Rollback") {
     $state = if (Test-Path -LiteralPath $updateStatePath) { Get-Content -LiteralPath $updateStatePath -Raw | ConvertFrom-Json } else { $null }
     if (-not $state -or -not $state.previous_application_path -or -not (Test-Path -LiteralPath $state.previous_application_path)) { throw "No rollback application snapshot is available." }
+    if (-not $state.rollback_available -or $state.previous_application_path -eq $applicationRoot) { throw "No separate rollback application snapshot is available." }
+    if (-not (Test-Path -LiteralPath $state.data_backup -PathType Leaf)) { throw "Missing rollback data snapshot." }
     Test-DockerRuntime
     Invoke-Compose -Arguments @("down")
     $failedPath = Join-Path $backupRoot ("failed-app-" + [DateTime]::UtcNow.ToString("yyyyMMddTHHmmssZ"))
     if (Test-Path -LiteralPath $applicationRoot) { Move-Item -LiteralPath $applicationRoot -Destination $failedPath }
     Move-Item -LiteralPath $state.previous_application_path -Destination $applicationRoot
     try {
-        Start-InstalledRuntime | Out-Null
-        Restore-DataBackup -Archive $state.data_backup
-        $health = Invoke-HealthCheck
+        Restore-DataBackup -Archive $state.data_backup -RecoveryApp $failedPath
+        $health = Start-InstalledRuntime
         $installation = Get-Installation
-        Write-AtomicJson -Path $metadataPath -Value @{ current_version = $state.previous_version; available_version = $installation.available_version; migration_version = $installation.migration_version; backup_compatibility = $installation.backup_compatibility; signing_status = $installation.signing_status; last_update_status = "ROLLED_BACK"; updated_at = [DateTime]::UtcNow.ToString("o") }
+        Write-AtomicJson -Path $metadataPath -Value @{ current_version = $state.previous_version; available_version = $installation.available_version; migration_version = $state.previous_migration_version; backup_compatibility = $installation.backup_compatibility; signing_status = $installation.signing_status; last_update_status = "ROLLED_BACK"; updated_at = [DateTime]::UtcNow.ToString("o") }
         Write-AtomicJson -Path $updateStatePath -Value @{ status = "UPDATE_FAILED_SAFE"; rollback_available = $false; restored_version = $state.previous_version; data_backup = $state.data_backup; updated_at = [DateTime]::UtcNow.ToString("o") }
         $health | Format-List
     } catch {
@@ -225,12 +244,13 @@ try {
         Write-AtomicJson -Path $updateStatePath -Value @{ status = "UPDATED"; rollback_available = $true; previous_application_path = $previousApp; previous_version = $existing.current_version; previous_migration_version = $existing.migration_version; data_backup = $dataBackup; updated_at = [DateTime]::UtcNow.ToString("o") }
         $health | Format-List
     } catch {
+        Invoke-Compose -Arguments @("down")
         $failedPath = Join-Path $backupRoot ("failed-app-" + $timestamp)
         if (Test-Path -LiteralPath $applicationRoot) { Move-Item -LiteralPath $applicationRoot -Destination $failedPath }
         Move-Item -LiteralPath $previousApp -Destination $applicationRoot
         $restored = $false
-        try { Start-InstalledRuntime | Out-Null; Restore-DataBackup -Archive $dataBackup; Invoke-HealthCheck | Out-Null; $restored = $true } catch { }
-        Write-AtomicJson -Path $updateStatePath -Value @{ status = "UPDATE_FAILED_SAFE"; rollback_available = $true; previous_application_path = $applicationRoot; previous_version = $existing.current_version; previous_migration_version = $existing.migration_version; data_backup = $dataBackup; automatic_runtime_restore = $restored; failed_application_path = $failedPath; updated_at = [DateTime]::UtcNow.ToString("o") }
+        try { Restore-DataBackup -Archive $dataBackup -RecoveryApp $failedPath; Start-InstalledRuntime | Out-Null; $restored = $true } catch { }
+        Write-AtomicJson -Path $updateStatePath -Value @{ status = "UPDATE_FAILED_SAFE"; rollback_available = $false; previous_application_path = $applicationRoot; previous_version = $existing.current_version; previous_migration_version = $existing.migration_version; data_backup = $dataBackup; automatic_runtime_restore = $restored; failed_application_path = $failedPath; updated_at = [DateTime]::UtcNow.ToString("o") }
         throw "Update failed safely. The previous application and its compatible data snapshot were restored: $restored. Data backup retained at $dataBackup."
     }
 } finally {

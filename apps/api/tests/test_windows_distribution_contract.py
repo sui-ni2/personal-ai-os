@@ -80,3 +80,53 @@ def test_windows_distribution_refuses_rollback_without_snapshot_before_docker_ac
     completed = _run("-Action", "Rollback", "-InstallPath", str(install_path), "-NoLaunch")
     assert completed.returncode != 0
     assert "No rollback application snapshot is available" in (completed.stderr + completed.stdout)
+
+
+@pytest.mark.parametrize("reject", [False, True])
+def test_offline_rollback_switches_only_after_restore(tmp_path, monkeypatch, reject):
+    import os
+
+    root = tmp_path / "test install"
+    previous = root / "backups" / "old"
+    previous.mkdir(parents=True)
+    (previous / "compose.yaml").write_text("services: {}")
+    (root / "app/scripts").mkdir(parents=True)
+    (root / "app/scripts/restore-data.py").write_text("# mock")
+    (root / "app/compose.yaml").write_text("services: {}")
+    archive = root / "backups/snapshot.zip"
+    archive.write_bytes(b"fixture")
+    (root / "installation.json").write_text(json.dumps(dict(
+        available_version="new", migration_version=6, backup_compatibility="v1", signing_status="unsigned"
+    )))
+    (root / "update-state.json").write_text(json.dumps(dict(
+        previous_application_path=str(previous), previous_version="old", previous_migration_version=5,
+        rollback_available=True, data_backup=str(archive)
+    )))
+    log = tmp_path / "commands.txt"
+    fake = tmp_path / "docker.cmd"
+    fake.write_text('@echo off\necho %* >> "%TEST_COMMAND_LOG%"\n'
+                    'if "%REJECT%"=="no" exit /b 0\necho %* | findstr /C:"--empty-volume" >nul && exit /b 2\n'
+                    'exit /b 0\n')
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("TEST_COMMAND_LOG", str(log))
+    monkeypatch.setenv("REJECT", "yes" if reject else "no")
+    monkeypatch.setenv("TEST_INSTALLER", str(INSTALLER))
+    monkeypatch.setenv("TEST_ROOT", str(root))
+    result = subprocess.run([
+        "powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+        'if ((Get-Command docker).Source -ne $env:TEST_DOCKER) { exit 88 }; '
+        'function Invoke-RestMethod { return @{status="ok"} }; '
+        '& $env:TEST_INSTALLER -Action Rollback -InstallPath $env:TEST_ROOT'
+    ], env={**os.environ, "TEST_DOCKER": str(fake)}, capture_output=True, timeout=30)
+    calls = log.read_text()
+    assert calls.index(" down") < calls.index("--empty-volume")
+    switch = root / "recovery-volume.json"
+    assert archive.read_bytes() == b"fixture"
+    if reject:
+        assert result.returncode != 0 and not switch.exists() and " up " not in calls
+    else:
+        assert result.returncode == 0, result.stderr
+        assert calls.index("--empty-volume") < calls.index(" up ")
+        assert "recovery-volume.json" in calls.split(" up ")[0].splitlines()[-1]
+        assert json.loads(switch.read_text())["volumes"]["personal_ai_os_data"]["name"].startswith("personal-ai-os-recovery-")
+        assert json.loads((root / "installation.json").read_text())["migration_version"] == 5
