@@ -63,7 +63,7 @@ if ($pythonVersion.Major -ne 3 -or $pythonVersion.Minor -lt 11) {
 
 $nodeCommand = Get-Command node -ErrorAction SilentlyContinue
 if (-not $nodeCommand) {
-    throw "Node.js 22.13.0 or newer is required. Install Node.js 24, reopen the terminal, and run this script again."
+    throw "Node.js 22.19.0 or newer is required. Install Node.js 24, reopen the terminal, and run this script again."
 }
 $nodeVersionText = (& $nodeCommand.Source --version).Trim().TrimStart("v")
 Assert-LastExitCode "Node.js version check"
@@ -72,8 +72,8 @@ try {
 } catch {
     throw "Could not parse Node.js version: $nodeVersionText"
 }
-if ($nodeVersion -lt [version]"22.13.0") {
-    throw "Node.js 22.13.0 or newer is required; found v$nodeVersionText. Node.js 24 is recommended."
+if ($nodeVersion -lt [version]"22.19.0") {
+    throw "Node.js 22.19.0 or newer is required; found v$nodeVersionText. Node.js 24 is recommended."
 }
 
 $pnpmCommand = Get-Command pnpm -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
