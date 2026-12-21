@@ -203,11 +203,33 @@ def restore(archive: Path, data_dir: Path) -> Path | None:
     return prior_backup
 
 
+def restore_empty_volume(archive: Path, target: Path) -> None:
+    """Populate an offline, newly provisioned volume without renaming its root."""
+    if target.is_symlink() or not target.is_dir() or any(target.iterdir()):
+        raise SystemExit("Recovery requires an empty, dedicated volume")
+    validate_data_target(target.resolve())
+    with tempfile.TemporaryDirectory(prefix="personal-ai-os-volume-") as temporary:
+        verified = Path(temporary) / "verified"
+        restore(archive, verified)
+        for item in verified.iterdir():
+            destination = target / item.name
+            if item.is_dir():
+                shutil.copytree(item, destination)
+            else:
+                with item.open("rb") as source, destination.open("xb") as output:
+                    shutil.copyfileobj(source, output)
+                shutil.copystat(item, destination)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Restore a Personal AI OS data backup safely")
     parser.add_argument("archive", type=Path)
     parser.add_argument("--data-dir", type=Path, default=Path("data"))
+    parser.add_argument("--empty-volume", action="store_true", help="Restore into a new offline volume")
     args = parser.parse_args()
+    if args.empty_volume:
+        restore_empty_volume(args.archive, args.data_dir)
+        return
     prior = restore(args.archive, args.data_dir)
     print(f"Restored data to {args.data_dir.resolve()}")
     if prior:

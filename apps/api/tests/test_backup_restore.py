@@ -405,3 +405,68 @@ def test_interrupted_archive_write_leaves_no_partial_zip(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="simulated disk failure"):
         _script_module("backup").build_backup(data, output)
     assert not list(output.iterdir())
+
+
+def test_offline_volume_keeps_mount_root_and_refuses_reuse(tmp_path):
+    data = tmp_path / "source"
+    (data / "empty").mkdir(parents=True)
+    (data / "note").write_bytes(b"pre-update")
+    archive = _script_module("backup").build_backup(data, tmp_path / "archives")
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    identity = mount.stat().st_ino
+    restore = _script_module("restore")
+    restore.restore_empty_volume(archive, mount)
+    assert mount.stat().st_ino == identity
+    assert (mount / "empty").is_dir()
+    assert (mount / "note").read_bytes() == b"pre-update"
+    with pytest.raises(SystemExit, match="empty"):
+        restore.restore_empty_volume(archive, mount)
+    assert (mount / "note").read_bytes() == b"pre-update"
+
+
+def test_bad_snapshot_never_populates_volume(tmp_path):
+    mount = tmp_path / "mounted"
+    mount.mkdir()
+    archive = tmp_path / "corrupt.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("manifest.json", json.dumps({"format": "personal-ai-os-data-backup-v1", "files": []}))
+        bundle.writestr("data/unlisted.txt", "unexpected")
+    with pytest.raises(SystemExit):
+        _script_module("restore").restore_empty_volume(archive, mount)
+    assert not list(mount.iterdir())
+
+
+def test_disposable_compose_recovery_volume(tmp_path):
+    import os
+    import shutil
+    import subprocess
+    from uuid import uuid4
+
+    if os.environ.get("GITHUB_ACTIONS") != "true" or not shutil.which("docker"):
+        pytest.skip("Requires Docker on the CI runner")
+    # A unique project, no production compose files, no service ports or credentials.
+    project = "recovery" + uuid4().hex
+    volume = project + "_fixture"
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "sentinel").write_bytes(b"before update")
+    archive = _script_module("backup").build_backup(data, tmp_path / "archives")
+    helper = Path(__file__).parents[3] / "scripts" / "restore-data.py"
+    config = tmp_path / "fixture.json"
+    config.write_text(json.dumps({
+        "services": {"fixture": {"image": "python:3.12-slim", "volumes": ["fixture:/data"]}},
+        "volumes": {"fixture": {"name": volume}}
+    }))
+    compose = ["docker", "compose", "--project-name", project, "--file", str(config)]
+    run = compose + ["run", "--rm", "--no-deps", "-T", "--entrypoint", "python"]
+    restore = run + ["--volume", f"{helper}:/tmp/restore.py:ro", "--volume", f"{archive}:/tmp/snapshot.zip:ro",
+                     "fixture", "/tmp/restore.py", "/tmp/snapshot.zip", "--data-dir", "/data", "--empty-volume"]
+    try:
+        subprocess.run(restore, check=True, timeout=150)
+        repeated = subprocess.run(restore, capture_output=True, timeout=45)
+        assert repeated.returncode != 0 and b"empty, dedicated volume" in repeated.stderr
+        subprocess.run(run + ["fixture", "-c", "assert open('/data/sentinel','rb').read() == b'before update'"],
+                       check=True, timeout=45)
+    finally:
+        subprocess.run(compose + ["down", "--volumes"], check=True, timeout=45)
