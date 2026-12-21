@@ -6,6 +6,11 @@ This project follows Semantic Versioning for public releases.
 
 ## [Unreleased]
 
+### Workspace recovery
+- Keep distinct, verified SQLite snapshots across migration retries.
+- Verify backup file sizes and SHA-256 digests before replacing a workspace. Older v1 archives remain readable without per-file verification.
+- Preserve empty folders, skip linked source entries and remove incomplete archives after write errors.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added
