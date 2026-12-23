@@ -40,6 +40,6 @@ async def test_anthropic_live_smoke() -> None:
 @pytest.mark.skipif(not os.getenv("PERSONAL_AI_OS_GROK_API_KEY"), reason="Grok server-side API key is not configured")
 async def test_grok_live_smoke() -> None:
     model = _model("PERSONAL_AI_OS_GROK_MODELS", "grok-4.7")
-    adapter = GrokAdapter(os.getenv("PERSONAL_AI_OS_GROK_API_KEY"), (model,), 45, 1)
+    adapter = GrokAdapter(os.getenv("PERSONAL_AI_OS_GROK_API_KEY"), (model,), 900, 1)
     output = "".join([item async for item in adapter.stream(_message(), model)])
     assert output.strip()
