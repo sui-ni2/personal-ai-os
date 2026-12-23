@@ -8,6 +8,7 @@ from personal_ai_os_projects import P5Project, create_project_registry
 from personal_ai_os_providers import (
     AnthropicAdapter,
     CompatibleAdapter,
+    GrokAdapter,
     OllamaAdapter,
     OpenAIAdapter,
     ProviderRegistry,
@@ -53,6 +54,13 @@ def create_runtime(settings: Settings) -> Runtime:
             AnthropicAdapter(
                 settings.anthropic_api_key,
                 settings.anthropic_models,
+                settings.provider_timeout_seconds,
+                settings.provider_max_retries,
+                settings.provider_retry_base_seconds,
+            ),
+            GrokAdapter(
+                settings.grok_api_key,
+                settings.grok_models,
                 settings.provider_timeout_seconds,
                 settings.provider_max_retries,
                 settings.provider_retry_base_seconds,

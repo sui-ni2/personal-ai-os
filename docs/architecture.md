@@ -14,7 +14,7 @@ FastAPI application
   |-- Settings facade (secret values never returned)
   |
   +-- personal_ai_os_core       generic records and project contract
-  +-- personal_ai_os_providers  OpenAI / Anthropic adapters
+  +-- personal_ai_os_providers  OpenAI / Anthropic / Grok adapters
   +-- personal_ai_os_mcp        allowlisted gateway, registry, HTTP/stdio transports
   +-- personal_ai_os_projects   General / Soccer / isolated P5 plugin registrations
         |

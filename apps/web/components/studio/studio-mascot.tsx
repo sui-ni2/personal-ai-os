@@ -169,6 +169,7 @@ export type StudioChannelOption = {
 const KNOWN_CHANNELS: Omit<StudioChannelOption, "configured">[] = [
   { id: "anthropic", providerId: "anthropic", engineId: "claude", mode: "official_api", name: "Anthropic 官方通道", hint: "服务端托管 Claude API Key · 支持视觉识图与长文", models: ["Claude Sonnet 4.5", "Claude Opus 4.1"] },
   { id: "openai", providerId: "openai", engineId: "gpt", mode: "official_api", name: "OpenAI 官方通道", hint: "服务端托管 OpenAI API Key · 支持即时看图与拆解", models: ["GPT-5.4", "GPT-5.4 mini", "o3-mini"] },
+  { id: "grok", providerId: "grok", engineId: "grok", mode: "official_api", name: "Grok 官方通道", hint: "服务端托管 xAI API Key · 通过官方 Grok 接口调用", models: ["grok-4.7", "grok-4.6"] },
   { id: "compatible", providerId: "compatible", engineId: "deepseek", mode: "compatible_api", name: "通用兼容网关 / 中转", hint: "OpenAI 兼容接口（DeepSeek / OpenRouter / Gemini / NewAPI）", models: ["deepseek-chat", "deepseek-reasoner"] },
   { id: "ollama", providerId: "ollama", engineId: "ollama", mode: "local", name: "本地 Ollama 引擎", hint: "本机离线推理，对话与截屏不出设备", models: ["Qwen 2.5 14B", "DeepSeek-R1 8B"] },
 ];

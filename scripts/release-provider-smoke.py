@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROVIDER_SECRET_ENV: dict[str, str | None] = {
     "openai": "PERSONAL_AI_OS_OPENAI_API_KEY",
     "anthropic": "PERSONAL_AI_OS_ANTHROPIC_API_KEY",
+    "grok": "PERSONAL_AI_OS_GROK_API_KEY",
     "ollama": None,
 }
 ALL_SECRET_ENV = tuple(

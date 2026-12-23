@@ -28,7 +28,7 @@ Personal AI OS `v0.4.0` is the current stable tagged release. **You do not need 
 - **No API key:** the lowest-friction current-`main` path is `docker compose up --build -d` if Docker is installed. On Windows without Docker, run `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\setup-windows.ps1`. See [Try without an API key](docs/try-without-api.md) for both verified paths and the manual smoke command. These paths make no billable model call on a fresh no-key checkout.
 - **Windows fresh install:** use [Issue #15](https://github.com/sui-ni2/personal-ai-os/issues/15) to report a fresh Windows source-checkout result, including failures or setup friction.
 - **macOS/Linux Docker:** use [Issue #56](https://github.com/sui-ni2/personal-ai-os/issues/56) to verify the zero-cost Docker Compose path from a genuinely fresh checkout.
-- **Have your own provider credential:** use [Issue #7](https://github.com/sui-ni2/personal-ai-os/issues/7) for the full provider → first chat → restart-persistence path. OpenAI and Anthropic are supported remote adapters; Ollama is supported as an explicitly enabled local adapter.
+- **Have your own provider credential:** use [Issue #7](https://github.com/sui-ni2/personal-ai-os/issues/7) for the full provider → first chat → restart-persistence path. OpenAI, Anthropic, and Grok (xAI) are supported remote adapters; Ollama is supported as an explicitly enabled local adapter.
 - **Tried it for real work:** use [Issue #55](https://github.com/sui-ni2/personal-ai-os/issues/55) to report a genuine workflow attempt, including partial adoption, blockers, or reasons you stopped.
 - **Want to contribute code/docs:** start with [CONTRIBUTING.md](CONTRIBUTING.md). Focused documentation fixes, bug fixes, tests, and small pull requests are welcome.
 - An expression of interest is not counted as independent verification until a concrete test result or focused contribution is posted.
@@ -66,7 +66,7 @@ For an auditable view of what has and has not been verified, see the [OSS mainta
 - Focused Text and GPT Live conversation modes. Completed Live transcripts stay in the
   same conversation, update its short title, and do not become long-term Memory automatically.
 - FastAPI API with SQLite persistence and automatic schema migration.
-- OpenAI, Anthropic, and optional local Ollama adapters behind one streaming interface, with timeout,
+- OpenAI, Anthropic, Grok (xAI), and optional local Ollama adapters behind one streaming interface, with timeout,
   cancellation, bounded retry, rate-limit normalization, and interrupted-stream handling.
 - SSE execution protocol: `message`, `tool_start`, `tool_result`, `error`, `done`.
 - Restart-safe conversation history with project filtering and restored execution traces.
@@ -81,7 +81,7 @@ For an auditable view of what has and has not been verified, see the [OSS mainta
   capability-based access to advanced features. The runnable distribution remains the
   community edition; cloud accounts, billing, managed routing, and device sync are not yet live.
 
-OpenAI and Anthropic calls require server-side credentials. Ollama uses a local service and is disabled by default until `PERSONAL_AI_OS_OLLAMA_ENABLED=true` is set. The application still starts safely with no provider configured and does not expose secret values.
+OpenAI, Anthropic, and Grok (xAI) calls require server-side credentials. Ollama uses a local service and is disabled by default until `PERSONAL_AI_OS_OLLAMA_ENABLED=true` is set. The application still starts safely with no provider configured and does not expose secret values. The default provider remains OpenAI unless you change it.
 
 Public deployments can enable the built-in single-user access gate with
 `PERSONAL_AI_OS_REQUIRE_AUTH=true`. The access password and 32+ character session secret remain
@@ -164,6 +164,17 @@ pnpm install --frozen-lockfile
 ```
 
 Then start the API and web app with the two scripts above.
+
+### Grok (xAI)
+
+Grok is a supported remote chat provider. Create an API key in the xAI console, put it only in the server environment, restart the API, then choose a Grok model in Chat or Settings.
+
+```env
+PERSONAL_AI_OS_GROK_API_KEY=
+PERSONAL_AI_OS_GROK_MODELS=grok-4.7,grok-4.6
+```
+
+Set `PERSONAL_AI_OS_GROK_API_KEY` to your xAI API key. The adapter sends chat requests to `https://api.grok.com/v1/chat/completions` and uses the allowlisted models above unless you override `PERSONAL_AI_OS_GROK_MODELS`. After restart, Settings should show Grok as configured; use **Test connection**, then select a Grok model from **Model**. The default provider stays OpenAI unless you change `PERSONAL_AI_OS_DEFAULT_PROVIDER` or the Settings default. Keys are never returned by Settings or the browser.
 
 ### Optional local Ollama
 

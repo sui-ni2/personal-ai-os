@@ -10,6 +10,7 @@ from .base import (
     ProviderTool,
     ProviderToolCall,
 )
+from .grok import GrokAdapter
 from .ollama import OllamaAdapter
 from .openai import CompatibleAdapter, OpenAIAdapter
 from .registry import ProviderRegistry
@@ -17,6 +18,7 @@ from .registry import ProviderRegistry
 __all__ = [
     "AnthropicAdapter",
     "CompatibleAdapter",
+    "GrokAdapter",
     "OllamaAdapter",
     "OpenAIAdapter",
     "ProviderAdapter",

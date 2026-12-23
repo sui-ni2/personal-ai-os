@@ -44,7 +44,9 @@ type RealtimeStatus = { configured: boolean; provider: "openai" | "compatible"; 
 function providerName(id: string) {
   if (id === "openai") return "OpenAI";
   if (id === "anthropic") return "Anthropic";
+  if (id === "grok") return "Grok";
   if (id === "compatible") return "Compatible Gateway";
+  if (id === "ollama") return "Ollama";
   return id.charAt(0).toUpperCase() + id.slice(1);
 }
 
@@ -236,7 +238,7 @@ export function SettingsPanel() {
             <p className="eyebrow">First run</p>
             <h3 className="mt-1 text-lg font-medium tracking-[-0.02em]">Connect a model provider</h3>
             <ol className="mt-4 grid gap-3 text-sm leading-6 text-text-secondary sm:grid-cols-3">
-              <li><strong className="block text-text-primary">1. Add one credential</strong>Set <code className="break-all">PERSONAL_AI_OS_OPENAI_API_KEY</code>, <code className="break-all">PERSONAL_AI_OS_ANTHROPIC_API_KEY</code>, or <code className="break-all">PERSONAL_AI_OS_COMPATIBLE_*</code> on the API server.</li>
+              <li><strong className="block text-text-primary">1. Add one credential</strong>Set <code className="break-all">PERSONAL_AI_OS_OPENAI_API_KEY</code>, <code className="break-all">PERSONAL_AI_OS_ANTHROPIC_API_KEY</code>, <code className="break-all">PERSONAL_AI_OS_GROK_API_KEY</code>, or <code className="break-all">PERSONAL_AI_OS_COMPATIBLE_*</code> on the API server.</li>
               <li><strong className="block text-text-primary">2. Restart the API</strong>Credentials remain server-side and are never returned to this page.</li>
               <li><strong className="block text-text-primary">3. Verify the connection</strong>Return here and run the provider check before starting a chat.</li>
             </ol>

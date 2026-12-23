@@ -9,6 +9,7 @@ from personal_ai_os_core import Message, MessageImage, MessageRole
 from personal_ai_os_providers import (
     AnthropicAdapter,
     CompatibleAdapter,
+    GrokAdapter,
     OllamaAdapter,
     OpenAIAdapter,
     ProviderNotConfigured,
@@ -17,6 +18,7 @@ from personal_ai_os_providers import (
     ProviderTool,
     ProviderToolCall,
 )
+from personal_ai_os_providers.grok import DEFAULT_GROK_ENDPOINT
 
 
 def _messages() -> list[Message]:
@@ -264,6 +266,18 @@ async def test_provider_tool_call_parsing_for_openai_ollama_and_anthropic() -> N
     assert anthropic_call.name == "system.echo"
     assert anthropic_call.arguments == {"message": "hello"}
 
+    grok_payload = {
+        "choices": [{"message": {"tool_calls": [{"id": "call-grok", "function": {"name": "system_echo", "arguments": json.dumps({"message": "hello"})}}]}}]
+    }
+    grok = GrokAdapter(
+        "test-key", ("test-model",),
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=grok_payload, request=request)),
+        endpoint="https://test.grok.local/messages",
+    )
+    grok_call = await grok.request_tool(_messages(), "test-model", _tool())
+    assert grok_call.name == "system.echo"
+    assert grok_call.arguments == {"message": "hello"}
+
 
 @pytest.mark.asyncio
 async def test_provider_followup_uses_native_tool_result_protocol() -> None:
@@ -387,3 +401,96 @@ def test_compatible_endpoint_security_policy() -> None:
     ):
         with pytest.raises(RuntimeError):
             _compatible_endpoint(bad)
+
+
+@pytest.mark.asyncio
+async def test_grok_is_fail_closed_until_an_api_key_is_configured() -> None:
+    adapter = GrokAdapter(None, ("grok-4.7",))
+    assert adapter.configured is False
+    assert adapter.describe() == {"id": "grok", "configured": False, "models": ["grok-4.7"]}
+    with pytest.raises(ProviderNotConfigured, match="Grok is not configured"):
+        _ = [item async for item in adapter.stream(_messages(), "grok-4.7")]
+
+
+@pytest.mark.asyncio
+async def test_grok_uses_official_endpoint_bearer_auth_and_openai_compatible_stream() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["url"] = str(request.url)
+        captured["authorization"] = request.headers.get("Authorization")
+        captured["body"] = json.loads(request.content)
+        body = 'data: {"choices":[{"delta":{"content":"grok-ok"}}]}\n\ndata: [DONE]\n\n'
+        return httpx.Response(200, text=body, request=request)
+
+    adapter = GrokAdapter(
+        "xai-test-key",
+        ("grok-4.7",),
+        transport=httpx.MockTransport(handler),
+    )
+    assert adapter.configured is True
+    assert [item async for item in adapter.stream(_messages(), "grok-4.7")] == ["grok-ok"]
+    assert captured["url"] == DEFAULT_GROK_ENDPOINT
+    assert captured["authorization"] == "Bearer xai-test-key"
+    assert captured["body"] == {
+        "model": "grok-4.7",
+        "messages": [{"role": "user", "content": "Echo hello."}],
+        "stream": True,
+    }
+    assert "xai-test-key" not in json.dumps(adapter.describe())
+
+
+@pytest.mark.asyncio
+async def test_grok_followup_uses_openai_compatible_tool_result_protocol() -> None:
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        body = 'data: {"choices":[{"delta":{"content":"done"}}]}\n\ndata: [DONE]\n\n'
+        return httpx.Response(200, text=body, request=request)
+
+    call = ProviderToolCall(id="call-1", name="system.echo", arguments={"message": "hello"})
+    adapter = GrokAdapter(
+        "test-key",
+        ("grok-4.7",),
+        transport=httpx.MockTransport(handler),
+        endpoint="https://test.grok.local/messages",
+    )
+    assert [
+        item
+        async for item in adapter.stream_after_tool(
+            _messages(), "grok-4.7", call, {"content": [{"text": "hello"}]}
+        )
+    ] == ["done"]
+    messages = captured["body"]["messages"]
+    assert messages[-2]["tool_calls"][0]["function"]["name"] == "system_echo"
+    assert messages[-1]["role"] == "tool"
+
+
+def test_grok_settings_from_env_keep_openai_as_the_default_provider(
+    monkeypatch: pytest.MonkeyPatch, tmp_path
+) -> None:
+    from personal_ai_os.config import Settings
+    from personal_ai_os.runtime import create_runtime
+
+    monkeypatch.setenv("PERSONAL_AI_OS_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("PERSONAL_AI_OS_GROK_API_KEY", "secret-grok-key-must-not-leak")
+    monkeypatch.setenv("PERSONAL_AI_OS_GROK_MODELS", "grok-4.7,grok-4.6")
+    monkeypatch.delenv("PERSONAL_AI_OS_DEFAULT_PROVIDER", raising=False)
+    monkeypatch.delenv("PERSONAL_AI_OS_DEFAULT_MODEL", raising=False)
+    settings = Settings.from_env()
+    assert settings.default_provider == "openai"
+    assert settings.default_model == "gpt-5.1"
+    assert settings.grok_api_key == "secret-grok-key-must-not-leak"
+    assert settings.grok_models == ("grok-4.7", "grok-4.6")
+    assert "secret-grok-key-must-not-leak" not in repr(settings)
+
+    runtime = create_runtime(settings)
+    described = {item["id"]: item for item in runtime.providers.describe()}
+    assert described["grok"] == {
+        "id": "grok",
+        "configured": True,
+        "models": ["grok-4.7", "grok-4.6"],
+    }
+    assert "secret-grok-key-must-not-leak" not in json.dumps(runtime.providers.describe())
+    assert runtime.providers.get("openai").id == "openai"
