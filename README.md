@@ -174,7 +174,7 @@ PERSONAL_AI_OS_GROK_API_KEY=
 PERSONAL_AI_OS_GROK_MODELS=grok-4.7,grok-4.6
 ```
 
-Set `PERSONAL_AI_OS_GROK_API_KEY` to your xAI API key. The adapter sends chat requests to `https://api.grok.com/v1/chat/completions` and uses the allowlisted models above unless you override `PERSONAL_AI_OS_GROK_MODELS`. After restart, Settings should show Grok as configured; use **Test connection**, then select a Grok model from **Model**. The default provider stays OpenAI unless you change `PERSONAL_AI_OS_DEFAULT_PROVIDER` or the Settings default. Keys are never returned by Settings or the browser.
+Set `PERSONAL_AI_OS_GROK_API_KEY` to your xAI API key. The adapter sends chat requests to `https://api.grok.com/v1/responses` (xAI Responses API) and uses the allowlisted models above unless you override `PERSONAL_AI_OS_GROK_MODELS`. Grok uses `PERSONAL_AI_OS_GROK_TIMEOUT_SECONDS` (default `900`) because reasoning models can exceed the shared `PERSONAL_AI_OS_PROVIDER_TIMEOUT_SECONDS=90` used by the other providers. Settings **Test connection** waits up to 90 seconds for Grok and 15 seconds for the other providers. After restart, Settings should show Grok as configured; use **Test connection**, then select a Grok model from **Model**. The default provider stays OpenAI unless you change `PERSONAL_AI_OS_DEFAULT_PROVIDER` or the Settings default. Keys are never returned by Settings or the browser.
 
 ### Optional local Ollama
 

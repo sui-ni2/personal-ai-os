@@ -61,7 +61,7 @@ def create_runtime(settings: Settings) -> Runtime:
             GrokAdapter(
                 settings.grok_api_key,
                 settings.grok_models,
-                settings.provider_timeout_seconds,
+                settings.grok_timeout_seconds,
                 settings.provider_max_retries,
                 settings.provider_retry_base_seconds,
             ),

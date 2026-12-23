@@ -147,6 +147,16 @@ def test_default_provider_rejects_an_empty_model_list(
     assert settings["default_model"] == "openai-test"
 
 
+def test_provider_connection_check_timeout_is_longer_only_for_grok() -> None:
+    from personal_ai_os.routes import provider_connection_check_timeout
+
+    assert provider_connection_check_timeout("openai") == 15
+    assert provider_connection_check_timeout("anthropic") == 15
+    assert provider_connection_check_timeout("ollama") == 15
+    assert provider_connection_check_timeout("compatible") == 15
+    assert provider_connection_check_timeout("grok") == 90
+
+
 def test_provider_connection_check_is_live_and_safe(client: TestClient) -> None:
     checked = client.post("/api/providers/openai/check")
     assert checked.status_code == 200

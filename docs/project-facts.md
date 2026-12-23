@@ -29,7 +29,7 @@ The repository currently contains runnable implementations for:
 
 - Chat, Projects, reviewed Memory, Repository, and Settings surfaces;
 - restart-safe conversation and project persistence;
-- OpenAI and Anthropic remote adapters plus explicitly enabled local Ollama;
+- OpenAI, Anthropic, and Grok (xAI) remote adapters plus explicitly enabled local Ollama;
 - an allowlisted MCP gateway with HTTP and fixed-command-alias stdio connectors;
 - auditable execution events and bounded/redacted tool results;
 - an installable PWA shell and server-mediated GPT Live path;

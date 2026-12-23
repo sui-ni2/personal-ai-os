@@ -267,16 +267,44 @@ async def test_provider_tool_call_parsing_for_openai_ollama_and_anthropic() -> N
     assert anthropic_call.arguments == {"message": "hello"}
 
     grok_payload = {
-        "choices": [{"message": {"tool_calls": [{"id": "call-grok", "function": {"name": "system_echo", "arguments": json.dumps({"message": "hello"})}}]}}]
+        "output": [
+            {
+                "type": "function_call",
+                "call_id": "call-grok",
+                "name": "system_echo",
+                "arguments": json.dumps({"message": "hello"}),
+            }
+        ]
     }
+    grok_request: dict[str, object] = {}
+
+    def grok_handler(request: httpx.Request) -> httpx.Response:
+        grok_request.update(json.loads(request.content))
+        return httpx.Response(200, json=grok_payload, request=request)
+
     grok = GrokAdapter(
         "test-key", ("test-model",),
-        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=grok_payload, request=request)),
+        transport=httpx.MockTransport(grok_handler),
         endpoint="https://test.grok.local/messages",
     )
     grok_call = await grok.request_tool(_messages(), "test-model", _tool())
     assert grok_call.name == "system.echo"
     assert grok_call.arguments == {"message": "hello"}
+    assert grok_call.id == "call-grok"
+    assert grok_request["tools"] == [
+        {
+            "type": "function",
+            "name": "system_echo",
+            "description": "Echo a message.",
+            "parameters": {
+                "type": "object",
+                "properties": {"message": {"type": "string"}},
+                "required": ["message"],
+            },
+        }
+    ]
+    assert grok_request["tool_choice"] == "required"
+    assert grok_request["store"] is False
 
 
 @pytest.mark.asyncio
@@ -412,16 +440,35 @@ async def test_grok_is_fail_closed_until_an_api_key_is_configured() -> None:
         _ = [item async for item in adapter.stream(_messages(), "grok-4.7")]
 
 
+def _grok_stream_body(*deltas: str, include_reasoning: bool = False) -> str:
+    frames = [
+        'event: response.created\ndata: {"type":"response.created","response":{"status":"in_progress"}}\n\n',
+    ]
+    if include_reasoning:
+        frames.append(
+            'event: response.reasoning_summary_text.delta\n'
+            'data: {"type":"response.reasoning_summary_text.delta","delta":"thinking"}\n\n'
+        )
+    for delta in deltas:
+        frames.append(
+            "event: response.output_text.delta\n"
+            f'data: {{"type":"response.output_text.delta","delta":{json.dumps(delta)}}}\n\n'
+        )
+    frames.append(
+        'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed"}}\n\n'
+    )
+    return "".join(frames)
+
+
 @pytest.mark.asyncio
-async def test_grok_uses_official_endpoint_bearer_auth_and_openai_compatible_stream() -> None:
+async def test_grok_uses_official_responses_endpoint_bearer_auth_and_stream() -> None:
     captured: dict[str, object] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured["url"] = str(request.url)
         captured["authorization"] = request.headers.get("Authorization")
         captured["body"] = json.loads(request.content)
-        body = 'data: {"choices":[{"delta":{"content":"grok-ok"}}]}\n\ndata: [DONE]\n\n'
-        return httpx.Response(200, text=body, request=request)
+        return httpx.Response(200, text=_grok_stream_body("grok-ok", include_reasoning=True), request=request)
 
     adapter = GrokAdapter(
         "xai-test-key",
@@ -429,25 +476,27 @@ async def test_grok_uses_official_endpoint_bearer_auth_and_openai_compatible_str
         transport=httpx.MockTransport(handler),
     )
     assert adapter.configured is True
+    assert adapter._timeout_seconds == 900
     assert [item async for item in adapter.stream(_messages(), "grok-4.7")] == ["grok-ok"]
     assert captured["url"] == DEFAULT_GROK_ENDPOINT
     assert captured["authorization"] == "Bearer xai-test-key"
     assert captured["body"] == {
         "model": "grok-4.7",
-        "messages": [{"role": "user", "content": "Echo hello."}],
+        "input": [{"role": "user", "content": "Echo hello."}],
         "stream": True,
+        "store": False,
+        "include": ["reasoning.encrypted_content"],
     }
     assert "xai-test-key" not in json.dumps(adapter.describe())
 
 
 @pytest.mark.asyncio
-async def test_grok_followup_uses_openai_compatible_tool_result_protocol() -> None:
+async def test_grok_followup_uses_responses_tool_result_protocol() -> None:
     captured: dict[str, object] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         captured["body"] = json.loads(request.content)
-        body = 'data: {"choices":[{"delta":{"content":"done"}}]}\n\ndata: [DONE]\n\n'
-        return httpx.Response(200, text=body, request=request)
+        return httpx.Response(200, text=_grok_stream_body("done"), request=request)
 
     call = ProviderToolCall(id="call-1", name="system.echo", arguments={"message": "hello"})
     adapter = GrokAdapter(
@@ -462,9 +511,59 @@ async def test_grok_followup_uses_openai_compatible_tool_result_protocol() -> No
             _messages(), "grok-4.7", call, {"content": [{"text": "hello"}]}
         )
     ] == ["done"]
-    messages = captured["body"]["messages"]
-    assert messages[-2]["tool_calls"][0]["function"]["name"] == "system_echo"
-    assert messages[-1]["role"] == "tool"
+    followup_input = captured["body"]["input"]
+    assert followup_input[-2] == {
+        "type": "function_call",
+        "call_id": "call-1",
+        "name": "system_echo",
+        "arguments": json.dumps({"message": "hello"}, ensure_ascii=False),
+    }
+    assert followup_input[-1]["type"] == "function_call_output"
+    assert followup_input[-1]["call_id"] == "call-1"
+    assert captured["body"]["store"] is False
+
+
+@pytest.mark.asyncio
+async def test_grok_retries_rate_limit_and_serializes_images() -> None:
+    attempts = 0
+    captured: dict[str, object] = {}
+    vision_msg = [
+        Message(
+            id="vision-1",
+            conversation_id="conv-1",
+            role=MessageRole.USER,
+            content="Analyze this screen.",
+            images=[
+                MessageImage(
+                    media_type="image/png",
+                    data_base64="iVBORw0KGgo=",
+                    name="screen.png",
+                )
+            ],
+        )
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        captured["body"] = json.loads(request.content)
+        if attempts == 1:
+            return httpx.Response(429, request=request)
+        return httpx.Response(200, text=_grok_stream_body("seen"), request=request)
+
+    adapter = GrokAdapter(
+        "test-key",
+        ("grok-4.7",),
+        max_retries=1,
+        retry_base_seconds=0,
+        transport=httpx.MockTransport(handler),
+    )
+    assert [item async for item in adapter.stream(vision_msg, "grok-4.7")] == ["seen"]
+    assert attempts == 2
+    assert captured["body"]["input"][0]["content"] == [
+        {"type": "input_text", "text": "Analyze this screen."},
+        {"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgo="},
+    ]
 
 
 def test_grok_settings_from_env_keep_openai_as_the_default_provider(
@@ -483,6 +582,8 @@ def test_grok_settings_from_env_keep_openai_as_the_default_provider(
     assert settings.default_model == "gpt-5.1"
     assert settings.grok_api_key == "secret-grok-key-must-not-leak"
     assert settings.grok_models == ("grok-4.7", "grok-4.6")
+    assert settings.provider_timeout_seconds == 90
+    assert settings.grok_timeout_seconds == 900
     assert "secret-grok-key-must-not-leak" not in repr(settings)
 
     runtime = create_runtime(settings)
