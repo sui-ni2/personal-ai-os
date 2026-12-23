@@ -2,7 +2,7 @@
 
 Choose one small task you actually need to do, using non-sensitive material. Follow the [five-minute UI path](5-minute-evaluation.md): install, start, create a project, **Projects → Control**, create Task/Decision/Outcome, edit one existing record, try normal Text chat, restart the services, and inspect the same project and conversation. Installation/build time is separate from the browser exercise.
 
-With no configured provider, complete the project/persistence steps and report chat as **not tested**. For the full path, use your own configured OpenAI, Anthropic, or local Ollama service. Do not substitute a mocked response for real inference. No API commands are needed for ordinary project or chat operations.
+With no configured provider, complete the project/persistence steps and report chat as **not tested**. For the full path, use your own configured OpenAI, Anthropic, Grok (xAI), or local Ollama service. Do not substitute a mocked response for real inference. No API commands are needed for ordinary project or chat operations.
 
 Paste the following into [Early tester feedback](https://github.com/sui-ni2/personal-ai-os/issues/new?template=early_tester.yml) or [Issue #55](https://github.com/sui-ni2/personal-ai-os/issues/55). Failed and partial attempts are useful; stop at a blocker and describe it.
 

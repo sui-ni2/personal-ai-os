@@ -46,6 +46,7 @@ def test_doctor_report_is_safe_to_share_and_excludes_secret_values(tmp_path: Pat
     for name in [
         "PERSONAL_AI_OS_OPENAI_API_KEY",
         "PERSONAL_AI_OS_ANTHROPIC_API_KEY",
+        "PERSONAL_AI_OS_GROK_API_KEY",
         "PERSONAL_AI_OS_COMPATIBLE_API_KEY",
         "PERSONAL_AI_OS_MCP_STDIO_COMMANDS",
     ]:
@@ -54,6 +55,7 @@ def test_doctor_report_is_safe_to_share_and_excludes_secret_values(tmp_path: Pat
     encoded = str(report)
     assert report["safe_to_share"] is True
     assert report["providers"]["configured"]["openai"] is True
+    assert report["providers"]["configured"]["grok"] is True
     assert report["providers"]["configured"]["compatible"] is False
     assert report["runtime"]["application_version"]
     assert report["data_directory"]["location"] == "configured_local_path_redacted"

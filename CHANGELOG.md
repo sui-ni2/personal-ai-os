@@ -6,6 +6,9 @@ This project follows Semantic Versioning for public releases.
 
 ## [Unreleased]
 
+### Added
+- Grok (xAI) remote provider adapter with server-side `PERSONAL_AI_OS_GROK_API_KEY` configuration, allowlisted Grok models, Settings/Chat selection, and the same streaming, tool, timeout, retry, and secret-redaction contract as the other remote adapters. OpenAI remains the default provider.
+
 ## [0.4.0] - 2026-12-13
 
 ### Added

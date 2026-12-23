@@ -66,7 +66,7 @@ On the same card, select **Continuity**. Inspect the persisted project records i
 On the project's card, select **Open**. Verify **Project context** is your new project and keep **Text** selected.
 
 - **No provider configured:** the app explains the missing server-side credential and disables **Send message**. This is the expected no-key result. Continue to restart; report real chat as **not tested**, not successful.
-- **A provider is configured by you:** choose it with **Model**, write a short, non-sensitive request for your own workflow, and select **Send message**. Wait for a completed reply and note the provider/model and whether the reply was useful. Supported choices are OpenAI, Anthropic, and explicitly enabled local Ollama. Configuration is described in [README](../README.md#optional-local-ollama); keys stay server-side. Record a failure if the request fails.
+- **A provider is configured by you:** choose it with **Model**, write a short, non-sensitive request for your own workflow, and select **Send message**. Wait for a completed reply and note the provider/model and whether the reply was useful. Supported choices are OpenAI, Anthropic, Grok (xAI), and explicitly enabled local Ollama. Configuration is described in [README](../README.md#grok-xai) and [README](../README.md#optional-local-ollama); keys stay server-side. Record a failure if the request fails.
 
 ## 6. Restart and confirm persistence
 
