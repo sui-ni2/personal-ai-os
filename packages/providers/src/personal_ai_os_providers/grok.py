@@ -24,7 +24,6 @@ from .base import (
 
 DEFAULT_GROK_ENDPOINT = "https://api.grok.com/v1/responses"
 DEFAULT_GROK_TIMEOUT_SECONDS = 900.0
-_STREAM_COMPLETE_EVENTS = {"response.completed", "response.incomplete"}
 _STREAM_FAILURE_EVENTS = {"response.failed", "error"}
 
 
@@ -154,6 +153,8 @@ class GrokAdapter:
                 item = response.json()
                 if not isinstance(item, dict):
                     raise ValueError
+                if item.get("status") == "incomplete":
+                    raise self._incomplete_response_error()
                 return item
             except ProviderError as exc:
                 if not exc.retryable or attempt >= self._max_retries:
@@ -252,7 +253,9 @@ class GrokAdapter:
                                     code="upstream_http_error",
                                     retryable=not emitted,
                                 )
-                            if event_type in _STREAM_COMPLETE_EVENTS:
+                            if event_type == "response.incomplete":
+                                raise self._incomplete_response_error()
+                            if event_type == "response.completed":
                                 completed = True
                                 break
                             if event_type != "response.output_text.delta":
@@ -290,6 +293,15 @@ class GrokAdapter:
                         retryable=not emitted,
                     ) from exc
             await retry_pause(attempt, self._retry_base_seconds)
+
+    def _incomplete_response_error(self) -> ProviderError:
+        # Do not expose upstream details or automatically resend a response
+        # that the provider explicitly reported as incomplete.
+        return ProviderError(
+            f"{self.provider_name} returned an incomplete response",
+            code="response_incomplete",
+            retryable=False,
+        )
 
     def _validate(self, model: str) -> None:
         if not self._api_key:
