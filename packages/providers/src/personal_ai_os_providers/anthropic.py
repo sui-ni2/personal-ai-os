@@ -22,6 +22,9 @@ from .base import (
 )
 
 
+_TOKEN_LIMIT_REASONS = ("max_tokens", "model_context_window_exceeded")
+
+
 class AnthropicAdapter:
     id = "anthropic"
 
@@ -117,6 +120,8 @@ class AnthropicAdapter:
             "disable_parallel_tool_use": True,
         }
         item = await self._post_json(payload)
+        if item.get("stop_reason") in _TOKEN_LIMIT_REASONS:
+            raise self._incomplete_response_error()
         try:
             call = next(value for value in item["content"] if value.get("type") == "tool_use")
             arguments = call["input"]
@@ -251,6 +256,13 @@ class AnthropicAdapter:
                             if not line.startswith("data: "):
                                 continue
                             item = json.loads(line[6:])
+                            if item.get("type") == "message_delta":
+                                delta = item.get("delta")
+                                if (
+                                    isinstance(delta, dict)
+                                    and delta.get("stop_reason") in _TOKEN_LIMIT_REASONS
+                                ):
+                                    raise self._incomplete_response_error()
                             if item.get("type") == "message_stop":
                                 completed = True
                                 break
@@ -285,6 +297,13 @@ class AnthropicAdapter:
                         retryable=not emitted,
                     ) from exc
             await retry_pause(attempt, self._retry_base_seconds)
+
+    def _incomplete_response_error(self) -> ProviderError:
+        return ProviderError(
+            "Anthropic returned an incomplete response (token limit)",
+            code="response_incomplete",
+            retryable=False,
+        )
 
     def _validate(self, model: str) -> None:
         if not self._api_key:
