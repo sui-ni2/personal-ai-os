@@ -193,6 +193,9 @@ class Settings:
     default_model: str
     openai_api_key: str | None = field(default=None, repr=False)
     anthropic_api_key: str | None = field(default=None, repr=False)
+    grok_api_key: str | None = field(default=None, repr=False)
+    grok_models: tuple[str, ...] = ("grok-4.7", "grok-4.6")
+    grok_timeout_seconds: float = 900
     ollama_enabled: bool = False
     ollama_models: tuple[str, ...] = ("smollm2:135m-instruct-q2_K",)
     ollama_endpoint: str = DEFAULT_OLLAMA_ENDPOINT
@@ -275,6 +278,11 @@ class Settings:
             default_model=os.getenv("PERSONAL_AI_OS_DEFAULT_MODEL", "gpt-5.1"),
             openai_api_key=os.getenv("PERSONAL_AI_OS_OPENAI_API_KEY") or None,
             anthropic_api_key=os.getenv("PERSONAL_AI_OS_ANTHROPIC_API_KEY") or None,
+            grok_api_key=os.getenv("PERSONAL_AI_OS_GROK_API_KEY") or None,
+            grok_models=_csv(os.getenv("PERSONAL_AI_OS_GROK_MODELS", "grok-4.7,grok-4.6")),
+            grok_timeout_seconds=float(
+                os.getenv("PERSONAL_AI_OS_GROK_TIMEOUT_SECONDS", "900")
+            ),
             compatible_api_key=os.getenv("PERSONAL_AI_OS_COMPATIBLE_API_KEY") or None,
             compatible_models=_csv(
                 os.getenv("PERSONAL_AI_OS_COMPATIBLE_MODELS", "deepseek-chat,deepseek-reasoner")

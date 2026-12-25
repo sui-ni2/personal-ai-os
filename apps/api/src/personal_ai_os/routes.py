@@ -68,6 +68,20 @@ def providers(request: Request) -> dict[str, object]:
     return {"items": runtime.providers.describe()}
 
 
+DEFAULT_PROVIDER_CONNECTION_CHECK_TIMEOUT_SECONDS = 15.0
+GROK_PROVIDER_CONNECTION_CHECK_TIMEOUT_SECONDS = 90.0
+
+
+def provider_connection_check_timeout(provider_id: str) -> float:
+    # grok-4.7 defaults to high reasoning effort, so a live "Reply with exactly OK"
+    # probe can exceed the 15-second check used by the other providers. Keep that
+    # shorter bound everywhere else, and give Grok 90 seconds without waiting for
+    # the full 900-second chat timeout.
+    if provider_id == "grok":
+        return GROK_PROVIDER_CONNECTION_CHECK_TIMEOUT_SECONDS
+    return DEFAULT_PROVIDER_CONNECTION_CHECK_TIMEOUT_SECONDS
+
+
 @router.post("/providers/{provider_id}/check")
 async def check_provider(provider_id: str, request: Request) -> dict[str, object]:
     runtime = runtime_from(request)
@@ -103,7 +117,9 @@ async def check_provider(provider_id: str, request: Request) -> dict[str, object
         return has_content
 
     try:
-        has_content = await asyncio.wait_for(consume_probe(), timeout=15)
+        has_content = await asyncio.wait_for(
+            consume_probe(), timeout=provider_connection_check_timeout(provider_id)
+        )
     except ProviderRateLimited:
         return {
             "provider": provider_id,

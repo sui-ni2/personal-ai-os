@@ -746,7 +746,7 @@ export function ConnectorsSheet({
     <div className="space-y-4">
       <SheetHeader title="渠道网关与工具授权中心" onClose={onClose} />
       <p className="text-xs leading-relaxed" style={{ color: "var(--st-muted)" }}>
-        支持 Anthropic / OpenAI 官方接口、OpenAI 兼容中转网关（DeepSeek / OpenRouter / Gemini / NewAPI）与本地 Ollama；API 密钥仅保留在服务端环境变量中，绝不回传浏览器。
+        支持 Anthropic / OpenAI / Grok 官方接口、OpenAI 兼容中转网关（DeepSeek / OpenRouter / Gemini / NewAPI）与本地 Ollama；API 密钥仅保留在服务端环境变量中，绝不回传浏览器。
       </p>
       <div className="space-y-2">
         {channels.map((ch) => (

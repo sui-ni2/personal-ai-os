@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from personal_ai_os.config import Settings, _ollama_endpoint, _realtime_endpoint
 from personal_ai_os.main import create_app
-from personal_ai_os_providers import AnthropicAdapter, OllamaAdapter, OpenAIAdapter, ProviderError
+from personal_ai_os_providers import AnthropicAdapter, GrokAdapter, OllamaAdapter, OpenAIAdapter, ProviderError
 
 
 _ERASE_PAYLOAD = {"confirmation": "ERASE_CORE_DATA", "export_acknowledged": True}
@@ -189,7 +189,7 @@ def test_endpoint_validation_keeps_public_literals_and_configured_names(host) ->
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("adapter_type", [OpenAIAdapter, AnthropicAdapter, OllamaAdapter])
+@pytest.mark.parametrize("adapter_type", [OpenAIAdapter, AnthropicAdapter, GrokAdapter, OllamaAdapter])
 @pytest.mark.parametrize("streaming", [False, True])
 async def test_provider_rejects_redirect_without_retry(adapter_type, streaming, monkeypatch) -> None:
     original_client = httpx.AsyncClient

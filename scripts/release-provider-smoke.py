@@ -12,12 +12,14 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from personal_ai_os.routes import provider_connection_check_timeout
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PROVIDER_SECRET_ENV: dict[str, str | None] = {
     "openai": "PERSONAL_AI_OS_OPENAI_API_KEY",
     "anthropic": "PERSONAL_AI_OS_ANTHROPIC_API_KEY",
+    "grok": "PERSONAL_AI_OS_GROK_API_KEY",
     "ollama": None,
 }
 ALL_SECRET_ENV = tuple(
@@ -245,7 +247,12 @@ def run(provider: str, requested_model: str | None, *, no_key_only: bool = False
                 model = requested_model or str(models[0])
                 if model not in models:
                     _fail(f"Requested model is not allowlisted for {provider}: {model}")
-                checked = _json(client, "POST", f"/api/providers/{provider}/check")
+                # Allow the API's own bounded provider check to finish before the
+                # smoke client times out; keep unrelated requests at 30s.
+                checked = _json(
+                    client, "POST", f"/api/providers/{provider}/check",
+                    timeout=max(30.0, provider_connection_check_timeout(provider) + 5.0),
+                )
                 if checked.get("status") != "connected":
                     _fail(
                         f"Live provider connection check did not connect (status={checked.get('status')})"

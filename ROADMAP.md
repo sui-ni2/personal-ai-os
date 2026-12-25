@@ -8,7 +8,7 @@ The stable release was published only after the documented real-inference, resta
 
 1. **One Personal AI workspace, replaceable AI services**
    - Projects, context, reviewed memory, tools, and execution history belong to the workspace.
-   - OpenAI, Anthropic, and optional local Ollama use one provider-independent application contract.
+   - OpenAI, Anthropic, Grok (xAI), and optional local Ollama use one provider-independent application contract.
    - Provider-specific details remain behind adapters and Advanced Settings.
 2. **Local-first community edition**
    - FastAPI/SQLite and the web client run locally with server-side credential boundaries.
