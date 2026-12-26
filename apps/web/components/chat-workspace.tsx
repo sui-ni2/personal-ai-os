@@ -88,6 +88,7 @@ export function ChatWorkspace() {
   const conversationLoad = useRef(0);
   const [apiError, setApiError] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyRefreshError, setHistoryRefreshError] = useState(false);
   const [mode, setMode] = useState<"text" | "live">("text");
   const [realtime, setRealtime] = useState<RealtimeStatus>();
   const [liveState, setLiveState] = useState<LiveState>("idle");
@@ -299,6 +300,7 @@ export function ChatWorkspace() {
     const query = filter === "all" ? "" : `?project_id=${encodeURIComponent(filter)}`;
     const data = await apiJson<{ items: Conversation[] }>(`/api/conversations${query}`);
     setConversations(data.items);
+    setHistoryRefreshError(false);
     return data.items;
   }
 
@@ -382,10 +384,18 @@ export function ChatWorkspace() {
         tool: requestedTool ? { ...requestedTool, confirmation_id: confirmationId } : null,
       }, (item) => {
         setTrace((current) => [...current, item]);
-        if (item.type === "context" && typeof item.payload.send_scope_receipt_id === "string") {
-          void apiJson<SendScope>(`/api/send-scope/${encodeURIComponent(item.payload.send_scope_receipt_id)}`)
-            .then((scope) => setSendScope(scope))
-            .catch(() => { /* The request is still auditable through Activity. */ });
+        if (item.type === "context") {
+          // The server has already persisted the user message and conversation
+          // before sending context, even if the completion receipt is lost.
+          if (typeof item.conversation_id === "string") {
+            setConversationId(item.conversation_id);
+            window.localStorage.setItem(ACTIVE_CONVERSATION_KEY, item.conversation_id);
+          }
+          if (typeof item.payload.send_scope_receipt_id === "string") {
+            void apiJson<SendScope>(`/api/send-scope/${encodeURIComponent(item.payload.send_scope_receipt_id)}`)
+              .then((scope) => setSendScope(scope))
+              .catch(() => { /* The request is still auditable through Activity. */ });
+          }
         }
         if (item.type === "message") {
           const delta = String(item.payload.delta || "");
@@ -395,21 +405,37 @@ export function ChatWorkspace() {
             ...message, provider: responseProvider ?? message.provider, model: responseModel ?? message.model, content: message.content + delta,
           } : message));
         }
-        if (item.type === "error") {
+        if (item.type === "error" || (item.type === "done" && item.status !== "succeeded")) {
           const content = item.payload.code === "budget_hard_limit"
             ? "Budget hard limit reached. No provider request was sent. Raise the limit or wait for the next budget period."
             : "The request could not be completed. Check your AI service or tool settings, then try again.";
-          setMessages((current) => current.map((message, index) => index === current.length - 1 ? { role: "system", content } : message));
+          setMessages((current) => current.map((message, index) => index === current.length - 1 && message.role !== "system" ? { role: "system", content } : message));
         }
         if (item.type === "done" && typeof item.payload.conversation_id === "string") {
           setConversationId(item.payload.conversation_id);
           window.localStorage.setItem(ACTIVE_CONVERSATION_KEY, item.payload.conversation_id);
         }
       });
-      await loadConversations();
     } catch {
-      setMessages((current) => current.map((message, index) => index === current.length - 1 ? { role: "system", content: "The connection ended before the response completed. Check the service and try again." } : message));
-    } finally { setRunning(false); }
+      setMessages((current) => current.map((message, index) => {
+        if (index !== current.length - 1 || message.role === "system") return message;
+        const notice = "The connection ended before the response could be confirmed. Check conversation history and Activity before trying again.";
+        // Keep already received text available for reference, but never offer
+        // it as an accepted assistant answer or a saveable Outcome.
+        const partial = message.role === "assistant" && message.content
+          ? `\n\nUnconfirmed partial text:\n${message.content}` : "";
+        return { role: "system", content: notice + partial };
+      }));
+    } finally {
+      // A read-only history refresh is useful even after an interrupted send.
+      // Its failure must not replace a response the server already completed.
+      try {
+        await loadConversations();
+      } catch {
+        setHistoryRefreshError(true);
+      }
+      setRunning(false);
+    }
   }
 
   function stopLive(update = true) {
@@ -688,6 +714,7 @@ export function ChatWorkspace() {
         </select>
         <button className="icon-button border border-line" onClick={() => void createConversation().then(() => { if (historyOpen) closeHistory(); })} disabled={!model || running} aria-label="New conversation"><Plus aria-hidden size={18} /></button>
       </div>
+      {historyRefreshError && <p role="status" className="px-3 text-xs text-warning">Conversation history could not refresh. Reload the page to see the latest list.</p>}
       <div className="scrollbar-subtle max-h-[calc(100vh-180px)] space-y-1.5 overflow-y-auto pr-1">
         {conversations.length === 0 && <p className="rounded-control bg-surface-subtle/55 px-3 py-4 text-sm leading-6 text-text-secondary">No conversations yet.</p>}
         {conversations.map((item) => <button key={item.id} className={`min-h-11 w-full rounded-control px-3 py-3 text-left ${item.id === conversationId ? "bg-accent-soft" : "hover:bg-surface-subtle"}`} onClick={() => void openConversation(item.id)} disabled={running || loadingConversation} aria-current={item.id === conversationId ? "true" : undefined}><span className="block truncate text-sm font-medium">{item.title}</span><span className="mt-1 block truncate text-xs text-text-tertiary">{projectNameById.get(item.project_id ?? "general") ?? item.project_id ?? "General"} · {new Date(item.updated_at).toLocaleDateString()}</span></button>)}
@@ -743,7 +770,7 @@ export function ChatWorkspace() {
                       {message.content && conversationId && !running && <button type="button" className="mt-1 inline-flex min-h-11 items-center gap-1.5 rounded-control px-2 text-xs font-medium text-text-tertiary hover:bg-surface-subtle hover:text-text-primary" onClick={(event) => openMemoryDialog(message, index, event.currentTarget)}><BookmarkPlus aria-hidden size={14} />Save to Memory</button>}
                     </div>
                   ) : message.role === "system" ? (
-                    <article key={message.id || index} role="alert" className="rounded-control border border-danger/25 bg-surface px-4 py-3 text-sm leading-6 text-danger">{message.content}</article>
+                    <article key={message.id || index} role="alert" className="whitespace-pre-wrap break-words rounded-control border border-danger/25 bg-surface px-4 py-3 text-sm leading-6 text-danger">{message.content}</article>
                   ) : (
                     <article key={message.id || index} className="grid grid-cols-[24px_minmax(0,1fr)] gap-3 text-[15px]">
                       <Sparkles aria-hidden className="mt-2 text-accent" size={17} />

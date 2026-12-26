@@ -72,16 +72,35 @@ export async function streamSse(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let terminalReceived = false;
 
-  while (true) {
-    const { value, done } = await reader.read();
-    buffer += decoder.decode(value, { stream: !done });
-    const frames = buffer.split("\n\n");
-    buffer = frames.pop() || "";
-    for (const frame of frames) {
-      const data = frame.split("\n").find((line) => line.startsWith("data: "));
-      if (data) onEvent(JSON.parse(data.slice(6)) as SseEvent);
+  try {
+    while (true) {
+      let result: ReadableStreamReadResult<Uint8Array>;
+      try {
+        result = await reader.read();
+      } catch (error) {
+        // Once the server has reported a terminal result, a later transport
+        // interruption cannot undo that result.
+        if (terminalReceived) return;
+        throw error;
+      }
+      const { value, done } = result;
+      buffer += decoder.decode(value, { stream: !done });
+      const frames = buffer.split("\n\n");
+      buffer = frames.pop() || "";
+      for (const frame of frames) {
+        const data = frame.split("\n").find((line) => line.startsWith("data: "));
+        if (!data) continue;
+        const event = JSON.parse(data.slice(6)) as SseEvent;
+        onEvent(event);
+        // Preflight rejection can emit an error without a following done.
+        if (event.type === "done" || event.type === "error") terminalReceived = true;
+      }
+      if (done) break;
     }
-    if (done) break;
+    if (!terminalReceived) throw new Error("Chat stream ended without a terminal event");
+  } finally {
+    reader.releaseLock();
   }
 }
