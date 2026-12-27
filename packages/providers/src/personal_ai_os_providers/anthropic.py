@@ -253,9 +253,9 @@ class AnthropicAdapter:
                         if response.is_error:
                             raise error_for_status("Anthropic", response.status_code)
                         async for line in response.aiter_lines():
-                            if not line.startswith("data: "):
+                            if not line.startswith("data:"):
                                 continue
-                            item = json.loads(line[6:])
+                            item = json.loads(line[5:].removeprefix(" "))
                             if item.get("type") == "message_delta":
                                 delta = item.get("delta")
                                 if (
