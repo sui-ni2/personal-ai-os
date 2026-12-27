@@ -735,50 +735,51 @@ class Database:
         action: str,
         scope_project_id: str | None = None,
     ) -> MemoryRecord | None:
-        current = self.get_memory(memory_id)
-        if current is None:
-            return None
-        if action == "keep_existing":
-            return self.update_memory(memory_id, {"status": MemoryStatus.REJECTED})
-        if action == "keep_both":
-            if not scope_project_id:
-                raise ValueError("Keeping both conflicting memories requires an explicit project scope")
-            scoped = current.model_copy(update={"project_id": scope_project_id})
-            if scoped.conflict_key:
-                with self.connect() as connection:
-                    conflict = connection.execute(
-                        "SELECT 1 FROM memories WHERE tenant_id = ? AND type = ? AND project_id IS ? AND conflict_key = ? "
-                        "AND status = ? AND id != ? LIMIT 1",
-                        (
-                            self.tenant_id,
-                            scoped.type,
-                            scope_project_id,
-                            scoped.conflict_key,
-                            MemoryStatus.ACTIVE.value,
-                            memory_id,
-                        ),
-                    ).fetchone()
-                if conflict:
-                    raise ValueError("That project scope still has an active conflicting memory")
-            return self.update_memory(memory_id, {"project_id": scope_project_id, "status": MemoryStatus.ACTIVE})
-        if action not in {"replace", "merge"}:
-            raise ValueError("Unsupported memory conflict resolution")
         with self.connect() as connection:
+            # A review decision consumes a pending conflict. Reserve the writer
+            # before reading it, so two tabs cannot both accept a stale decision.
+            connection.execute("BEGIN IMMEDIATE")
+            identity = (memory_id, self.tenant_id)
+            current = connection.execute(
+                "SELECT * FROM memories WHERE id = ? AND tenant_id = ?", identity
+            ).fetchone()
+            if current is None:
+                return None
+            if current["status"] != MemoryStatus.CONFLICT_REVIEW_REQUIRED.value:
+                raise ValueError("This memory is no longer pending conflict review")
+
+            project_id = current["project_id"]
+            now = _now()
+            status = MemoryStatus.ACTIVE
+            if action == "keep_existing":
+                status = MemoryStatus.REJECTED
+            elif action == "keep_both":
+                if not scope_project_id:
+                    raise ValueError("Keeping both conflicting memories requires an explicit project scope")
+                project_id = scope_project_id
+                if current["conflict_key"] and connection.execute(
+                    "SELECT 1 FROM memories WHERE tenant_id = ? AND type = ? AND project_id IS ? "
+                    "AND conflict_key = ? AND status = ? AND id != ? LIMIT 1",
+                    (self.tenant_id, current["type"], project_id, current["conflict_key"],
+                     MemoryStatus.ACTIVE.value, memory_id),
+                ).fetchone():
+                    raise ValueError("That project scope still has an active conflicting memory")
+            elif action in {"replace", "merge"}:
+                connection.execute(
+                    "UPDATE memories SET status = ?, updated_at = ? WHERE tenant_id = ? AND type = ? "
+                    "AND project_id IS ? AND conflict_key = ? AND status = ? AND id != ?",
+                    (MemoryStatus.SUPERSEDED.value, now, self.tenant_id, current["type"],
+                     project_id, current["conflict_key"], MemoryStatus.ACTIVE.value, memory_id),
+                )
+            else:
+                raise ValueError("Unsupported memory conflict resolution")
+
             connection.execute(
-                "UPDATE memories SET status = ?, updated_at = ? WHERE tenant_id = ? AND type = ? AND project_id IS ? "
-                "AND conflict_key = ? AND status = ? AND id != ?",
-                (
-                    MemoryStatus.SUPERSEDED.value,
-                    _now(),
-                    self.tenant_id,
-                    current.type,
-                    current.project_id,
-                    current.conflict_key,
-                    MemoryStatus.ACTIVE.value,
-                    memory_id,
-                ),
+                "UPDATE memories SET status = ?, project_id = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
+                (status.value, project_id, now, *identity),
             )
-        return self.update_memory(memory_id, {"status": MemoryStatus.ACTIVE})
+            row = connection.execute("SELECT * FROM memories WHERE id = ? AND tenant_id = ?", identity).fetchone()
+            return self._memory_from_row(row)
 
     def mark_memories_used(self, memory_ids: list[str], *, why_used: str) -> None:
         if not memory_ids:
