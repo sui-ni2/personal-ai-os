@@ -84,6 +84,7 @@ export function ChatWorkspace() {
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [trace, setTrace] = useState<SseEvent[]>([]);
   const [running, setRunning] = useState(false);
+  const sendInFlight = useRef(false);
   const [loadingConversation, setLoadingConversation] = useState(false);
   const conversationLoad = useRef(0);
   const [apiError, setApiError] = useState(false);
@@ -349,7 +350,20 @@ export function ChatWorkspace() {
   async function submit(event: FormEvent) {
     event.preventDefault();
     const content = input.trim();
-    if (!content || !model || running) return;
+    if (!content || !model || sendInFlight.current) return;
+    // One user send includes the async scope preview, confirmation and stream.
+    // Acquire before the first await, not after the server returns the preview.
+    sendInFlight.current = true;
+    setRunning(true);
+    try {
+      await sendMessage(content);
+    } finally {
+      sendInFlight.current = false;
+      setRunning(false);
+    }
+  }
+
+  async function sendMessage(content: string) {
     let confirmationId: string | null = null;
     const requestedTool = useMcp ? { name: toolName, connector_id: connectorId === "local-reference" ? null : connectorId, arguments: { message: content } } : null;
     try {
@@ -376,8 +390,8 @@ export function ChatWorkspace() {
       return;
     }
     setMessages((current) => [...current, { role: "user", content }, { role: "assistant", content: "" }]);
-    setInput("");
-    setRunning(true);
+    // Do not erase a newer draft entered while the preview was pending.
+    setInput((current) => current === input ? "" : current);
     try {
       await streamSse("/api/chat/stream", {
         conversation_id: conversationId, provider, model, project_id: project, content, allow_fallback: allowFallback,
@@ -434,7 +448,6 @@ export function ChatWorkspace() {
       } catch {
         setHistoryRefreshError(true);
       }
-      setRunning(false);
     }
   }
 
@@ -736,7 +749,7 @@ export function ChatWorkspace() {
         </header>
 
         <div className="grid min-h-[104px] grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] items-center gap-2 border-b border-line px-3 py-2 sm:flex sm:flex-wrap sm:min-h-[52px] sm:gap-1 sm:py-1.5">
-          <label className="min-w-0 sm:shrink-0"><span className="sr-only">Project context</span><select className="min-h-11 w-full rounded-full border border-line bg-surface-subtle px-3 text-xs font-medium text-text-primary sm:w-auto sm:max-w-[clamp(9rem,18vw,15rem)]" title={projectNameById.get(project)} value={project} disabled={Boolean(conversationId)} onChange={(event) => setProject(event.target.value)}>{projects.length === 0 ? <option value="general">General</option> : projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          <label className="min-w-0 sm:shrink-0"><span className="sr-only">Project context</span><select className="min-h-11 w-full rounded-full border border-line bg-surface-subtle px-3 text-xs font-medium text-text-primary sm:w-auto sm:max-w-[clamp(9rem,18vw,15rem)]" title={projectNameById.get(project)} value={project} disabled={Boolean(conversationId) || running} onChange={(event) => setProject(event.target.value)}>{projects.length === 0 ? <option value="general">General</option> : projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <div className="min-w-0 [&>div>button]:w-full sm:shrink-0 sm:scale-[0.92] sm:origin-left"><ModelSelector providers={providers} provider={provider} model={model} onChange={(nextProvider, nextModel) => { setProvider(nextProvider); setModel(nextModel); }} /></div>
           <div className="col-span-2 grid grid-cols-2 rounded-full bg-surface-subtle p-1 sm:ml-auto sm:flex sm:shrink-0" role="group" aria-label="Conversation mode">
             <button onClick={() => changeMode("text")} className={`flex min-h-11 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium ${mode === "text" ? "bg-surface-elevated shadow-soft" : "text-text-secondary"}`} aria-pressed={mode === "text"}><MessageCircle aria-hidden size={14} />Text</button>
