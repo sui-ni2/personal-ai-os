@@ -690,10 +690,12 @@ class Database:
                     ).fetchone()
                 if conflict:
                     updates["status"] = MemoryStatus.CONFLICT_REVIEW_REQUIRED
+        if "provenance" in updates:
+            # The API accepts null to clear metadata; records always expose an object.
+            updates["provenance_json"] = json.dumps(updates.pop("provenance") or {})
         normalized = {
             key: (
-                value.value if hasattr(value, "value") else value.isoformat() if isinstance(value, datetime)
-                else json.dumps(value) if key == "provenance" else value
+                value.value if hasattr(value, "value") else value.isoformat() if isinstance(value, datetime) else value
             )
             for key, value in updates.items()
         }

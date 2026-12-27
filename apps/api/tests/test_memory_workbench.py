@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 
@@ -73,3 +74,33 @@ def test_identical_memory_creation_is_idempotent(client: TestClient) -> None:
     ]
     assert [item["id"] for item in matches] == [first["id"]]
 
+
+def test_memory_provenance_patch_round_trips_without_changing_other_memories(client: TestClient) -> None:
+    target = _memory(client, "editor=vim")
+    other = _memory(client, "timezone=UTC")
+    evidence = {"kind": "纠正来源", "document": {"pages": [3, 5], "verified": True}}
+
+    result = client.patch(
+        f"/api/memory/{target['id']}",
+        json={"provenance": evidence, "source_reference": "fixture:source-page-3"},
+    )
+    assert result.status_code == 200
+    assert result.json()["provenance"] == evidence
+    assert result.json()["source_reference"] == "fixture:source-page-3"
+
+    # Omission of the field on a subsequent lifecycle edit must not erase it.
+    assert client.patch(f"/api/memory/{target['id']}", json={"confidence": 0.8}).status_code == 200
+    items = {item["id"]: item for item in client.get("/api/memory").json()["items"]}
+    assert items[target["id"]]["provenance"] == evidence
+    assert items[other["id"]]["provenance"] == other["provenance"]
+
+
+@pytest.mark.parametrize("clear", [{}, None], ids=["empty-object", "explicit-null"])
+def test_memory_provenance_can_be_cleared_without_making_record_unreadable(
+    client: TestClient, clear: dict[str, object] | None
+) -> None:
+    target = _memory(client, "editor=vim")
+    result = client.patch(f"/api/memory/{target['id']}", json={"provenance": clear})
+    assert result.status_code == 200
+    assert result.json()["provenance"] == {}
+    assert client.get("/api/memory").json()["items"][0]["provenance"] == {}
