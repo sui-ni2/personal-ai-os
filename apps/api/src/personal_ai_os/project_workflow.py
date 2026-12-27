@@ -49,8 +49,7 @@ class ProjectWorkflowService:
 
     @contextmanager
     def _connect(self, project_id: str) -> Iterator[sqlite3.Connection]:
-        path = self.storage_path(project_id)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path = self.state.prepare_storage_path(project_id)
         connection = sqlite3.connect(path, timeout=10)
         connection.row_factory = sqlite3.Row
         try:

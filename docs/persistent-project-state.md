@@ -32,7 +32,12 @@ The `opaque-project-key` is a compact one-way key derived from a validated proje
 project ID is never embedded in a new storage path. Existing pre-v0.4 databases under
 `data/private/project-state/<tenant-scope>/<project-id>/state.sqlite3` are discovered only inside
 that fixed legacy root, copied into the new private location on first use, and left in place as a
-rollback source. A project database contains only that project's current state, version history,
+rollback source. The same first-use check applies whether a state or workflow endpoint is
+opened first. An existing current database is never overwritten or merged with the older copy.
+If an earlier upgrade already created a separate empty or partially used current database,
+preserve both copies before attempting recovery; this first-use check does not reconcile them.
+
+A project database contains only that project's current state, version history,
 experience ledger, workflow runs, and transition receipts.
 
 Sharing the persistence engine does **not** mean sharing project data. For example:
