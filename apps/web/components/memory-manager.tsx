@@ -6,6 +6,7 @@ import { apiJson, PROJECTS_CHANGED_EVENT } from "@/lib/api";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui-states";
 
 type ProjectOption = { id: string; name: string };
+type ProjectScope = { filter: string | null; override: string | null };
 type MemoryStatus = "proposed" | "active" | "inactive" | "rejected" | "stale" | "expired" | "superseded" | "conflict_review_required";
 
 type Memory = {
@@ -34,8 +35,13 @@ export function MemoryManager() {
   const [source, setSource] = useState("user");
   const [type, setType] = useState("fact");
   const [projects, setProjects] = useState<ProjectOption[]>([{ id: "general", name: "General" }]);
-  const [projectFilter, setProjectFilter] = useState("");
-  const [memoryProject, setMemoryProject] = useState("general");
+  const [scope, setScope] = useState<ProjectScope>({ filter: null, override: null });
+  const [catalogState, setCatalogState] = useState<"loading" | "ready" | "error">("loading");
+  const [catalogRevision, setCatalogRevision] = useState(0);
+  const projectFilter = scope.filter;
+  // Derive the default directly from the view, even before its catalog loads.
+  // A manually selected destination is retained until the view scope changes.
+  const memoryProject = scope.override ?? (projectFilter || "general");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<(typeof filters)[number]>("all");
   const [statusFilter, setStatusFilter] = useState<(typeof statusFilters)[number]>("active");
@@ -59,8 +65,12 @@ export function MemoryManager() {
     }
   }
 
+  function changeProjectFilter(id: string) {
+    setScope((current) => current.filter === id ? current : { filter: id, override: null });
+  }
+
   useEffect(() => {
-    const readProject = () => setProjectFilter(new URLSearchParams(window.location.search).get("project") || "");
+    const readProject = () => changeProjectFilter(new URLSearchParams(window.location.search).get("project") || "");
     readProject();
     void load();
     window.addEventListener("popstate", readProject);
@@ -73,9 +83,14 @@ export function MemoryManager() {
       pending?.abort();
       const controller = new AbortController();
       pending = controller;
+      setCatalogState("loading");
       void apiJson<{ items: ProjectOption[] }>("/api/projects", { signal: controller.signal, cache: "no-store" })
-        .then(({ items }) => { if (!controller.signal.aborted) setProjects(items); })
-        .catch(() => { /* Keep the last available project list. */ });
+        .then(({ items }) => {
+          if (controller.signal.aborted) return;
+          setProjects(items);
+          setCatalogState("ready");
+        })
+        .catch(() => { if (!controller.signal.aborted) setCatalogState("error"); });
     }
     refreshProjects();
     window.addEventListener(PROJECTS_CHANGED_EVENT, refreshProjects);
@@ -83,9 +98,10 @@ export function MemoryManager() {
       pending?.abort();
       window.removeEventListener(PROJECTS_CHANGED_EVENT, refreshProjects);
     };
-  }, []);
+  }, [catalogRevision]);
 
   const projectNames = useMemo(() => new Map(projects.map((item) => [item.id, item.name])), [projects]);
+  const destinationVerified = projectFilter !== null && catalogState === "ready" && projectNames.has(memoryProject);
 
   const visibleItems = useMemo(() => {
     const normalized = query.trim().toLowerCase();
@@ -104,7 +120,8 @@ export function MemoryManager() {
 
   async function create(event: FormEvent) {
     event.preventDefault();
-    if (!text.trim()) return;
+    if (!text.trim() || saving || !destinationVerified) return;
+    const submittedScope = scope;
     setSaving(true);
     setMutationError("");
     try {
@@ -115,7 +132,11 @@ export function MemoryManager() {
       setText("");
       setSaved(true);
       setStatusFilter("review");
-      if (projectFilter) setProjectFilter(memoryProject);
+      // Keep the saved record visible unless the user navigated to a different
+      // scope while the request was in flight.
+      if (submittedScope.filter) setScope((current) =>
+        current === submittedScope ? { filter: memoryProject, override: null } : current,
+      );
       window.setTimeout(() => setSaved(false), 1600);
       await load();
     } catch {
@@ -158,7 +179,7 @@ export function MemoryManager() {
           <Search aria-hidden className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-text-tertiary" size={17} strokeWidth={1.7} />
           <input className="field w-full pl-10" type="search" aria-label="Search memory" placeholder="Search memory" value={query} onChange={(event) => setQuery(event.target.value)} />
         </label>
-        <select className="field w-full lg:max-w-56" aria-label="Filter memory by project" value={projectFilter} onChange={(event) => setProjectFilter(event.target.value)}>
+        <select className="field w-full lg:max-w-56" aria-label="Filter memory by project" value={projectFilter ?? ""} onChange={(event) => changeProjectFilter(event.target.value)}>
           <option value="">All projects</option>
           {projectFilter && !projectNames.has(projectFilter) && <option value={projectFilter}>{projectFilter}</option>}
           {projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -181,14 +202,28 @@ export function MemoryManager() {
               </label>
             </div>
             <label className="mt-3 block text-xs font-medium text-text-secondary">Project
-              <select className="field mt-1.5 w-full" value={memoryProject} onChange={(event) => setMemoryProject(event.target.value)}>
+              <select className="field mt-1.5 w-full" value={memoryProject} aria-describedby="memory-project-status" onChange={(event) => {
+                const id = event.target.value;
+                setScope((current) => ({ ...current, override: id }));
+              }}>
+                {!projectNames.has(memoryProject) && <option value={memoryProject} disabled>{catalogState === "ready" ? "Unavailable project" : "Unverified project"}: {memoryProject}</option>}
                 {projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
               </select>
             </label>
+            <p id="memory-project-status" className="mt-1 text-xs text-text-secondary" aria-live="polite">
+              {destinationVerified
+                ? `New memory will be saved to ${projectNames.get(memoryProject)}.`
+                : catalogState === "error"
+                  ? "Project choices could not be verified. Retry the project list before saving."
+                  : catalogState === "loading" || projectFilter === null
+                    ? "Checking available projects…"
+                    : "The selected project is unavailable. Choose a valid project before saving."}
+            </p>
+            {catalogState === "error" && <button type="button" className="button-quiet px-0 text-xs" onClick={() => setCatalogRevision((revision) => revision + 1)}>Retry project list</button>}
             <label className="mt-3 block text-xs font-medium text-text-secondary">Memory
               <textarea className="textarea-field mt-1.5 min-h-32 w-full resize-y" value={text} onChange={(event) => setText(event.target.value)} placeholder="A preference, rule, or verified fact…" />
             </label>
-            <button className="button-primary mt-3 w-full" disabled={!text.trim() || saving}>{saved ? <><Check aria-hidden size={17} />Saved</> : saving ? "Saving…" : "Save memory"}</button>
+            <button className="button-primary mt-3 w-full" disabled={!text.trim() || saving || !destinationVerified}>{saved ? <><Check aria-hidden size={17} />Saved</> : saving ? "Saving…" : "Save memory"}</button>
             <p className="sr-only" role="status" aria-live="polite">{saved ? "Memory saved." : saving ? "Saving memory." : ""}</p>
           </form>
         </details>
