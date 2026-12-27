@@ -68,6 +68,11 @@ def _event(
     return event
 
 
+def _estimated_output_tokens(chunks: list[str]) -> int:
+    # Preserve the chat estimate (one token per four characters, rounded up).
+    return (sum(map(len, chunks)) + 3) // 4
+
+
 def _json_type(value: Any) -> str:
     if isinstance(value, bool):
         return "boolean"
@@ -116,6 +121,9 @@ async def stream_chat(
     scope: dict[str, Any] | None = None
     side_effect_started = False
     provider_call_started = False
+    active_provider_id = request.provider
+    active_model = request.model
+    chunks: list[str] = []
     execution_finalized = False
     conversation = (
         runtime.database.get_conversation(request.conversation_id)
@@ -429,10 +437,7 @@ async def stream_chat(
                 details={"conversation_id": conversation.id, "duration_ms": duration},
             )
 
-        chunks: list[str] = []
         active_provider = provider
-        active_provider_id = request.provider
-        active_model = request.model
         stream = (
             provider.stream_after_tool(
                 provider_messages, request.model, call, tool_result
@@ -468,8 +473,6 @@ async def stream_chat(
                 raise
             fallback_id, fallback_model, policy = fallback
             active_provider = runtime.providers.get(fallback_id)
-            active_provider_id = fallback_id
-            active_model = fallback_model
             runtime.database.update_conversation_route(conversation.id, fallback_id, fallback_model)
             yield _sse(
                 _event(
@@ -487,6 +490,8 @@ async def stream_chat(
                     },
                 )
             )
+            # A consumer can disconnect on the routing event, before fallback dispatch.
+            active_provider_id, active_model = fallback_id, fallback_model
             async for chunk in active_provider.stream(provider_messages, active_model):
                 if is_disconnected is not None and await is_disconnected():
                     raise ProviderCancelled(
@@ -524,7 +529,7 @@ async def stream_chat(
                 provider=active_provider_id,
                 model=active_model,
                 input_tokens=int(scope["approximate_context_tokens"]),
-                output_tokens=max(1, (len("".join(chunks)) + 3) // 4),
+                output_tokens=max(1, _estimated_output_tokens(chunks)),
                 status="completed",
                 latency_ms=duration_ms,
             )
@@ -565,14 +570,14 @@ async def stream_chat(
             governance.record_usage(
                 conversation_id=conversation.id,
                 project_id=request.project_id,
-                provider=request.provider,
-                model=request.model,
+                provider=active_provider_id,
+                model=active_model,
                 input_tokens=(
                     int(scope["approximate_context_tokens"])
                     if scope and provider_call_started
                     else 0
                 ),
-                output_tokens=None,
+                output_tokens=_estimated_output_tokens(chunks) or None,
                 status=execution_status,
                 latency_ms=int((perf_counter() - started) * 1000),
             )
@@ -584,7 +589,7 @@ async def stream_chat(
             payload.update(
                 {
                     "code": exc.code,
-                    "provider": request.provider,
+                    "provider": active_provider_id,
                     "retryable": exc.retryable,
                     "status_code": exc.status_code,
                 }
@@ -616,14 +621,14 @@ async def stream_chat(
             governance.record_usage(
                 conversation_id=conversation.id,
                 project_id=request.project_id,
-                provider=request.provider,
-                model=request.model,
+                provider=active_provider_id,
+                model=active_model,
                 input_tokens=(
                     int(scope["approximate_context_tokens"])
                     if scope and provider_call_started
                     else 0
                 ),
-                output_tokens=None,
+                output_tokens=_estimated_output_tokens(chunks) or None,
                 status=execution_status,
                 latency_ms=int((perf_counter() - started) * 1000),
             )
