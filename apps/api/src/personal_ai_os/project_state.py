@@ -330,9 +330,11 @@ class ProjectStateService:
         expected_version: int | None = None,
         supersede_locked: bool = False,
     ) -> dict[str, Any]:
-        now = _now()
         value_json = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
         with self._connect(project_id) as connection:
+            # Reserve the writer before reading the version to preserve concurrent saves.
+            connection.execute("BEGIN IMMEDIATE")
+            now = _now()
             current = connection.execute(
                 "SELECT * FROM current_state WHERE namespace = ? AND key = ?",
                 (namespace, key),

@@ -125,8 +125,10 @@ class ProjectWorkflowService:
             raise ProjectWorkflowConflict("Workflow must contain at least one step")
         if len(set(steps)) != len(steps):
             raise ProjectWorkflowConflict("Workflow steps must be unique")
-        now = _now()
         with self._connect(project_id) as connection:
+            # Reserve the writer before deciding whether this run already exists.
+            connection.execute("BEGIN IMMEDIATE")
+            now = _now()
             existing = connection.execute(
                 "SELECT 1 FROM workflows WHERE workflow_id = ? AND run_key = ?",
                 (workflow_id, run_key),
@@ -258,8 +260,10 @@ class ProjectWorkflowService:
         evidence: dict[str, Any],
         source: str,
     ) -> dict[str, Any]:
-        now = _now()
         with self._connect(project_id) as connection:
+            # Read and validate under the same SQLite write reservation as the receipt.
+            connection.execute("BEGIN IMMEDIATE")
+            now = _now()
             row = connection.execute(
                 "SELECT * FROM workflows WHERE workflow_id = ? AND run_key = ?",
                 (workflow_id, run_key),
