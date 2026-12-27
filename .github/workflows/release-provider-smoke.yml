@@ -17,9 +17,10 @@ jobs:
     env:
       PERSONAL_AI_OS_OPENAI_API_KEY: ${{ secrets.PERSONAL_AI_OS_OPENAI_API_KEY }}
       PERSONAL_AI_OS_ANTHROPIC_API_KEY: ${{ secrets.PERSONAL_AI_OS_ANTHROPIC_API_KEY }}
-      PERSONAL_AI_OS_OLLAMA_MODELS: smollm2:135m-instruct-q2_K
+      PERSONAL_AI_OS_OLLAMA_SMOKE_BASE: smollm2:135m-instruct-q8_0
+      PERSONAL_AI_OS_OLLAMA_MODELS: paos-ci-smollm2:q8-fixed
       PERSONAL_AI_OS_OLLAMA_ENDPOINT: http://127.0.0.1:11434/v1/chat/completions
-      PERSONAL_AI_OS_OLLAMA_MAX_OUTPUT_TOKENS: "16"
+      PERSONAL_AI_OS_OLLAMA_MAX_OUTPUT_TOKENS: "512"
       PERSONAL_AI_OS_OLLAMA_VERSION: "0.32.5"
       PERSONAL_AI_OS_OLLAMA_LINUX_AMD64_SHA256: "f7d6bdbcf71b83aa8670c4e7dc4b6936c0952fcf8b114eaf6a11cbadb9684214"
     steps:
@@ -80,7 +81,11 @@ jobs:
             fi
             sleep 1
           done
-          ollama pull "$PERSONAL_AI_OS_OLLAMA_MODELS"
+          # Use a deterministic local fixture; do not treat token truncation as success.
+          ollama pull "$PERSONAL_AI_OS_OLLAMA_SMOKE_BASE"
+          printf 'FROM %s\nPARAMETER temperature 0\nPARAMETER seed 42\n' \
+            "$PERSONAL_AI_OS_OLLAMA_SMOKE_BASE" > "$RUNNER_TEMP/smoke.Modelfile"
+          ollama create "$PERSONAL_AI_OS_OLLAMA_MODELS" -f "$RUNNER_TEMP/smoke.Modelfile"
 
       - name: Run isolated real-provider release smoke
         run: python scripts/release-provider-smoke.py --provider "${{ steps.provider.outputs.provider }}"
