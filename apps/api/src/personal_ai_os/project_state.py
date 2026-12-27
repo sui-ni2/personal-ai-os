@@ -189,12 +189,16 @@ class ProjectStateService:
         if legacy is not None:
             self._copy_database_once(legacy, target)
 
+    def prepare_storage_path(self, project_id: str) -> Path:
+        """Prepare the shared state/workflow DB before SQLite can create an empty file."""
+        path = self.storage_path(project_id)
+        self._preserve_legacy_storage(project_id, path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
     @contextmanager
     def _connect(self, project_id: str) -> Iterator[sqlite3.Connection]:
-        project = _safe_project_id(project_id)
-        path = self.storage_path(project)
-        self._preserve_legacy_storage(project, path)
-        path.parent.mkdir(parents=True, exist_ok=True)
+        path = self.prepare_storage_path(project_id)
         connection = sqlite3.connect(path, timeout=10)
         connection.row_factory = sqlite3.Row
         try:
