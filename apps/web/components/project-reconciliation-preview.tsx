@@ -24,7 +24,9 @@ const verificationMeta = {
 
 export function VerificationBadge({ status }: { status: VerificationStatus }) {
   const { className, Icon } = verificationMeta[status];
-  return <span className={`verification-badge ${className}`}><Icon aria-hidden size={13} />{status}</span>;
+  // The API's VERIFIED classification applies to the stored version history, not the work described.
+  const label = status === "VERIFIED" ? "Locked · history complete" : status;
+  return <span className={`verification-badge ${className}`}><Icon aria-hidden size={13} />{label}</span>;
 }
 
 type EvidenceRecord = {
@@ -133,14 +135,17 @@ export function VerificationCounts({ preview }: { preview: ReconciliationPreview
   const counts = preview.summary.by_verification_status;
   const records = [...preview.state_records, ...preview.workflow_records, ...preview.execution_records];
   return (
-    <ul className="flex flex-wrap gap-2" aria-label="Verification status counts">
-      {verificationStatuses.map((status) => (
-        <li key={status} className="inline-flex items-center gap-1.5 text-sm tabular-nums text-text-primary">
-          <VerificationBadge status={status} />
-          <span>{counts?.[status] ?? records.filter((record) => verificationFor(record) === status).length}</span>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="flex flex-wrap gap-2" aria-label="Verification status counts">
+        {verificationStatuses.map((status) => (
+          <li key={status} className="inline-flex items-center gap-1.5 text-sm tabular-nums text-text-primary">
+            <VerificationBadge status={status} />
+            <span>{counts?.[status] ?? records.filter((record) => verificationFor(record) === status).length}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-2 text-xs leading-5 text-text-secondary">A lock does not confirm that the work was completed or accepted.</p>
+    </>
   );
 }
 
