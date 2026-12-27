@@ -229,9 +229,9 @@ class OpenAIAdapter:
                         if response.is_error:
                             raise error_for_status(self.provider_name, response.status_code)
                         async for line in response.aiter_lines():
-                            if not line.startswith("data: "):
+                            if not line.startswith("data:"):
                                 continue
-                            data = line[6:]
+                            data = line[5:].removeprefix(" ")
                             if data == "[DONE]":
                                 completed = True
                                 break
