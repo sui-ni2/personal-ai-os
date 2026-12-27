@@ -989,6 +989,9 @@ class Database:
             "connector_metadata": "SELECT id, name, transport, enabled, allowed_tools_json, connection_status, timeout_seconds, created_at, updated_at FROM mcp_connectors WHERE tenant_id = ? ORDER BY created_at, id",
         }
         with self.connect() as connection:
+            # All tables must reflect the same commit, even when another request
+            # saves related rows mid-export. BEGIN is deferred, not a write lock.
+            connection.execute("BEGIN")
             data = {
                 name: [dict(row) for row in connection.execute(query, (self.tenant_id,)).fetchall()]
                 for name, query in queries.items()
