@@ -4,7 +4,17 @@ Allow about five minutes for the browser steps **after installation and startup*
 
 ## 1. Install and start
 
-For a new source checkout, install Git, then run:
+For a new source checkout, install Git and choose **one** of these refs in a fresh directory:
+
+**Tagged release v0.4.0** (test the released version):
+
+```bash
+git clone --branch v0.4.0 --single-branch https://github.com/sui-ni2/personal-ai-os.git
+cd personal-ai-os
+git rev-parse HEAD
+```
+
+**Current main** (test newer, possibly unreleased changes):
 
 ```bash
 git clone --branch main --single-branch https://github.com/sui-ni2/personal-ai-os.git
@@ -12,7 +22,7 @@ cd personal-ai-os
 git rev-parse HEAD
 ```
 
-Keep that SHA for your report. Choose one startup path:
+Record which ref you selected and the full SHA for your report. A detached HEAD is expected for the tagged release. The maintained guide linked from [issue #7](https://github.com/sui-ni2/personal-ai-os/issues/7) is distinct from the historical copy bundled in a tag; do not switch to main merely to follow these steps. Choose one startup path:
 
 | Environment | Install / start | Open app |
 | --- | --- | --- |
@@ -66,7 +76,7 @@ On the same card, select **Continuity**. Inspect the persisted project records i
 On the project's card, select **Open**. Verify **Project context** is your new project and keep **Text** selected.
 
 - **No provider configured:** the app explains the missing server-side credential and disables **Send message**. This is the expected no-key result. Continue to restart; report real chat as **not tested**, not successful.
-- **A provider is configured by you:** choose it with **Model**, write a short, non-sensitive request for your own workflow, and select **Send message**. Wait for a completed reply and note the provider/model and whether the reply was useful. Supported choices are OpenAI, Anthropic, Grok (xAI), and explicitly enabled local Ollama. Configuration is described in [README](../README.md#grok-xai) and [README](../README.md#optional-local-ollama); keys stay server-side. Record a failure if the request fails.
+- **A provider is configured by you:** choose it with **Model**, write a short, non-sensitive request for your own workflow, and select **Send message**. Wait for a completed reply and note the provider/model and whether the reply was useful. Both refs support OpenAI, Anthropic, and explicitly enabled local Ollama. Native Grok (xAI) support is available on current main but is not included in v0.4.0. For Grok on main, see [Grok configuration](../README.md#grok-xai); for local inference on either ref, see [Ollama configuration](../README.md#optional-local-ollama). Follow the README in your checked-out version; keys stay server-side. Record a failure if the request fails.
 
 ## 6. Restart and confirm persistence
 
