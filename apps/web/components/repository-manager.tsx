@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Clock3, FileText, FolderOpen, Plus } from "lucide-react";
 import { apiJson, PROJECTS_CHANGED_EVENT } from "@/lib/api";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui-states";
@@ -55,6 +55,10 @@ export function RepositoryManager() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
+  const draftRevision = useRef(0);
+  const navigationRevision = useRef(0);
+  const loadedFilter = useRef<string | null>(null);
+
   const artifactById = useMemo(() => new Map(artifacts.map((item) => [item.id, item])), [artifacts]);
   const projectNames = useMemo(() => new Map(projects.map((item) => [item.id, item.name])), [projects]);
   const normalized = query.trim().toLowerCase();
@@ -76,6 +80,7 @@ export function RepositoryManager() {
   useEffect(() => {
     function readProject() {
       const id = new URLSearchParams(window.location.search).get("project") || "";
+      navigationRevision.current++;
       setProjectFilter(id);
       if (id) setView("files");
     }
@@ -107,13 +112,15 @@ export function RepositoryManager() {
     const controller = new AbortController();
     const search = projectFilter ? `?project_id=${encodeURIComponent(projectFilter)}` : "";
     const options = { signal: controller.signal, cache: "no-store" } as const;
-    setLoading(true);
+    // Refresh a loaded scope in place so an open draft keeps its inputs and focus.
+    setLoading(loadedFilter.current !== projectFilter);
     setError(false);
     void Promise.all([
       apiJson<{ items: Artifact[] }>(`/api/repository/artifacts${search}`, options),
       apiJson<{ items: TimelineEvent[] }>(`/api/repository/timeline${search}`, options),
     ]).then(([artifactData, eventData]) => {
       if (controller.signal.aborted) return;
+      loadedFilter.current = projectFilter;
       setArtifacts(artifactData.items);
       setEvents(eventData.items);
     }).catch(() => { if (!controller.signal.aborted) setError(true); })
@@ -126,6 +133,8 @@ export function RepositoryManager() {
   async function create(event: FormEvent) {
     event.preventDefault();
     if (saving || !title.trim() || !locator.trim()) return;
+    const submittedDraft = draftRevision.current;
+    const submittedNavigation = navigationRevision.current;
     setSaving(true);
     setSaveError("");
     try {
@@ -133,9 +142,12 @@ export function RepositoryManager() {
         method: "POST",
         body: JSON.stringify({ kind, title: title.trim(), locator: locator.trim(), project_id: createProject, metadata: {} }),
       });
-      setTitle("");
-      setLocator("");
-      if (projectFilter) setProjectFilter(createProject);
+      // This acknowledgement belongs to the submitted draft, not any later edits or navigation.
+      if (draftRevision.current === submittedDraft) {
+        setTitle("");
+        setLocator("");
+        if (projectFilter && navigationRevision.current === submittedNavigation) setProjectFilter(createProject);
+      }
       setRevision((value) => value + 1);
     } catch {
       setSaveError("The outcome could not be saved. Check the local API and try again.");
@@ -150,7 +162,7 @@ export function RepositoryManager() {
       </div>
 
       <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-        <select className="field w-full" aria-label="Filter outcomes by project" value={projectFilter ?? ""} onChange={(event) => { setLoading(true); setProjectFilter(event.target.value); }}>
+        <select className="field w-full" aria-label="Filter outcomes by project" value={projectFilter ?? ""} onChange={(event) => { navigationRevision.current++; setLoading(true); setProjectFilter(event.target.value); }}>
           <option value="">All projects</option>
           {projectFilter && !projectNames.has(projectFilter) && <option value={projectFilter}>{projectFilter}</option>}
           {projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
@@ -228,7 +240,7 @@ export function RepositoryManager() {
             </div>
             <details className="group relative">
               <summary className="button-primary cursor-pointer list-none"><Plus aria-hidden size={17} />Add outcome</summary>
-              <form onSubmit={create} className="panel-elevated mt-2 grid gap-3 p-4 sm:absolute sm:right-0 sm:z-20 sm:w-[420px]">
+              <form onChange={() => { draftRevision.current++; }} onSubmit={create} className="panel-elevated mt-2 grid gap-3 p-4 sm:absolute sm:right-0 sm:z-20 sm:w-[420px]">
                 <input className="field" aria-label="Outcome title" placeholder="Outcome title" value={title} onChange={(event) => setTitle(event.target.value)} />
                 <input className="field font-mono text-xs" aria-label="Safe locator or note reference" placeholder="Safe locator or note reference" value={locator} onChange={(event) => setLocator(event.target.value)} />
                 <select className="field" aria-label="Outcome type" value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
