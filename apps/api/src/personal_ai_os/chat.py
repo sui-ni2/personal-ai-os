@@ -508,10 +508,15 @@ async def stream_chat(
                     )
                 )
 
+        answer = "".join(chunks)
+        # A confirmed tool result is useful without final prose. A plain chat
+        # with no visible answer is not a success, even after a normal terminator.
+        if not tool_refs and (not answer or answer.isspace()):
+            raise ProviderError("The provider returned no visible answer.", code="empty_response")
         assistant = runtime.database.add_message(
             conversation.id,
             MessageRole.ASSISTANT,
-            "".join(chunks),
+            answer,
             tool_refs=tool_refs,
         )
         duration_ms = int((perf_counter() - started) * 1000)

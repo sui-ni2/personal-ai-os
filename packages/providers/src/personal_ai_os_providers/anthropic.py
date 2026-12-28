@@ -258,11 +258,12 @@ class AnthropicAdapter:
                             item = json.loads(line[5:].removeprefix(" "))
                             if item.get("type") == "message_delta":
                                 delta = item.get("delta")
-                                if (
-                                    isinstance(delta, dict)
-                                    and delta.get("stop_reason") in _TOKEN_LIMIT_REASONS
-                                ):
-                                    raise self._incomplete_response_error()
+                                if isinstance(delta, dict):
+                                    reason = delta.get("stop_reason")
+                                    if reason in _TOKEN_LIMIT_REASONS:
+                                        raise self._incomplete_response_error()
+                                    if reason == "refusal":
+                                        raise ProviderError("Anthropic declined this response", code="response_refused")
                             if item.get("type") == "message_stop":
                                 completed = True
                                 break

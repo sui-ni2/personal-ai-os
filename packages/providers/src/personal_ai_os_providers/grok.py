@@ -258,7 +258,7 @@ class GrokAdapter:
                             if event_type == "response.completed":
                                 completed = True
                                 break
-                            if event_type != "response.output_text.delta":
+                            if event_type not in {"response.output_text.delta", "response.refusal.delta"}:
                                 continue
                             content = item.get("delta")
                             if content is not None and not isinstance(content, str):
