@@ -22,6 +22,11 @@ def snapshot_database(source: Path, destination: Path) -> None:
         destination_db.commit()
 
 
+def _raise_walk_error(error: OSError) -> None:
+    # os.walk skips unreadable directories by default, which would publish an incomplete backup.
+    raise OSError(error.errno, "Cannot read a backup source directory; check filesystem access") from None
+
+
 def build_backup(data_dir: Path, output_dir: Path) -> Path:
     data_dir = data_dir.resolve()
     output_dir = output_dir.resolve()
@@ -37,7 +42,7 @@ def build_backup(data_dir: Path, output_dir: Path) -> Path:
     with tempfile.TemporaryDirectory(prefix="personal-ai-os-backup-") as temporary:
         staging = Path(temporary) / "data"
         staging.mkdir()
-        for root, directories, files in os.walk(data_dir, followlinks=False):
+        for root, directories, files in os.walk(data_dir, onerror=_raise_walk_error, followlinks=False):
             directory = Path(root)
             directories[:] = [name for name in directories if not (directory / name).is_symlink()]
             staged_dir = staging / directory.relative_to(data_dir)
@@ -47,10 +52,13 @@ def build_backup(data_dir: Path, output_dir: Path) -> Path:
                 if source.is_symlink():
                     continue
                 destination = staged_dir / name
-                if source.suffix in {".db", ".sqlite", ".sqlite3"}:
-                    snapshot_database(source, destination)
-                elif not name.endswith(("-wal", "-shm", "-journal")):
-                    shutil.copy2(source, destination)
+                try:
+                    if source.suffix in {".db", ".sqlite", ".sqlite3"}:
+                        snapshot_database(source, destination)
+                    elif not name.endswith(("-wal", "-shm", "-journal")):
+                        shutil.copy2(source, destination)
+                except OSError as error:
+                    raise OSError(error.errno, "Cannot stage a backup file; check filesystem access") from None
         manifest = {
             "format": "personal-ai-os-data-backup-v1",
             "created_at": datetime.now(timezone.utc).isoformat(),
