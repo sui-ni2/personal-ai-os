@@ -360,20 +360,20 @@ class GovernanceService:
         return {"items": [dict(row) | {"actual_provider_cost": None, "cost_usd": None} for row in rows]}
 
     def routing_settings(self) -> dict[str, Any]:
-        policy = self.database.get_setting("routing_policy") or "STRICT_PROVIDER"
-        provider = self.database.get_setting("fallback_provider")
-        model = self.database.get_setting("fallback_model")
+        values = self.database.get_settings("routing_policy", "fallback_provider", "fallback_model")
         return {
-            "policy": policy,
-            "fallback_provider": provider,
-            "fallback_model": model,
+            "policy": values.get("routing_policy") or "STRICT_PROVIDER",
+            "fallback_provider": values.get("fallback_provider"),
+            "fallback_model": values.get("fallback_model"),
             "provider_session_copied": False,
         }
 
     def set_routing_settings(self, values: dict[str, Any]) -> dict[str, Any]:
-        self.database.set_setting("routing_policy", values["policy"])
-        self.database.set_setting("fallback_provider", values.get("fallback_provider") or "")
-        self.database.set_setting("fallback_model", values.get("fallback_model") or "")
+        self.database.set_settings({
+            "routing_policy": values["policy"],
+            "fallback_provider": values.get("fallback_provider") or "",
+            "fallback_model": values.get("fallback_model") or "",
+        })
         return self.routing_settings()
 
     def eligible_fallback(

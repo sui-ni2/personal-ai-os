@@ -948,22 +948,34 @@ class Database:
             for row in rows
         ]
 
-    def get_setting(self, key: str) -> str | None:
+    def get_settings(self, *keys: str) -> dict[str, str]:
+        """Read related settings from one tenant snapshot."""
+        if not keys:
+            return {}
+        placeholders = ", ".join("?" for _ in keys)
         with self.connect() as connection:
-            row = connection.execute(
-                "SELECT value FROM tenant_settings WHERE tenant_id = ? AND key = ?",
-                (self.tenant_id, key),
-            ).fetchone()
-        return row["value"] if row else None
+            rows = connection.execute(
+                f"SELECT key, value FROM tenant_settings WHERE tenant_id = ? AND key IN ({placeholders})",
+                (self.tenant_id, *keys),
+            ).fetchall()
+        return {row["key"]: row["value"] for row in rows}
 
-    def set_setting(self, key: str, value: str) -> None:
+    def get_setting(self, key: str) -> str | None:
+        return self.get_settings(key).get(key)
+
+    def set_settings(self, values: dict[str, str]) -> None:
+        """Commit related settings together, or leave the previous tuple intact."""
+        now = _now()
         with self.connect() as connection:
-            connection.execute(
+            connection.executemany(
                 "INSERT INTO tenant_settings(tenant_id, key, value, updated_at) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(tenant_id, key) DO UPDATE SET "
                 "value = excluded.value, updated_at = excluded.updated_at",
-                (self.tenant_id, key, value, _now()),
+                [(self.tenant_id, key, value, now) for key, value in values.items()],
             )
+
+    def set_setting(self, key: str, value: str) -> None:
+        self.set_settings({key: value})
 
     def export_core_tenant_data(self) -> dict[str, object]:
         """Return a portable, credential-free view of the current tenant's core database data.

@@ -31,6 +31,13 @@ class Runtime:
     external_mcp: ExternalMCPService
     product: ProductProfile
 
+    def default_model_route(self) -> tuple[str, str]:
+        values = self.database.get_settings("default_provider", "default_model")
+        return (
+            values.get("default_provider") or self.settings.default_provider,
+            values.get("default_model") or self.settings.default_model,
+        )
+
 
 def create_runtime(settings: Settings) -> Runtime:
     settings.validate_for_startup()
