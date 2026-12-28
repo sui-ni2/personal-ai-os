@@ -20,7 +20,10 @@ without copying WAL or journal files directly:
 
 Keep the resulting ZIP somewhere separate from the computer. The repository ignores `backups/`.
 Each backup has a timestamp and unique suffix; repeated runs keep earlier archives intact.
-An archive-name collision fails rather than overwriting a backup. Empty data directories also
+A completed ZIP is published only after the archive is closed and verified. An archive-name
+collision fails rather than overwriting a backup. ZIP timestamps are limited to 1980–2107;
+imported files outside that range retain their contents but their timestamp in the archive
+is clipped to the nearest ZIP boundary. Empty data directories also
 produce a restorable backup. The archive format remains `personal-ai-os-data-backup-v1`, and
 existing backups remain compatible with the restore command.
 
