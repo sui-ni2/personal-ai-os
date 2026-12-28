@@ -17,7 +17,7 @@ import {
   updateStudioBot, updateStudioGroupMembers, type StudioApproval, type StudioApprovalDecision,
   type StudioArtifact, type StudioBot, type StudioConversation, type StudioExecutionPolicy,
   type StudioForwardPreview, type StudioMessage,
-  type StudioOrchestrationRun, type StudioProvider, type StudioSharedTools,
+  type StudioOrchestrationRun, type StudioProvider, type StudioSharedTools, type StudioStartRunPayload,
 } from "@/lib/studio-v2-api";
 import { setThemePreference, useTheme, type ThemePreference } from "@/lib/theme";
 import { MessageStream, type LiveReply } from "./message-stream";
@@ -76,6 +76,8 @@ export function StudioShowcase() {
 
   const streams = useRef<Record<string, AbortController>>({});
   const seqs = useRef<Record<string, number>>({});
+  // Keep only in-flight/unacknowledged attempts, per room, for this mounted Studio.
+  const sendAttempts = useRef(new Map<string, { payload: string; key: string }>());
   const toastTimer = useRef<number | null>(null);
 
   useEffect(() => {
@@ -240,14 +242,21 @@ export function StudioShowcase() {
 
     setBusy(true);
     try {
-      const started = await startStudioRun(active.id, {
+      const payload: Omit<StudioStartRunPayload, "idempotency_key"> = {
         text,
         mentioned_bot_ids: draft.mentionedBotIds,
-        idempotency_key: crypto.randomUUID(),
         attachments: draft.attachments,
         proposal_gate: draft.proposalGate ?? undefined,
         tool_request: draft.includeEchoTool ? { source: "builtin", tool_name: "system.echo", arguments: { message: text.slice(0, 1800) } } : undefined,
-      });
+      };
+      const serialized = JSON.stringify(payload);
+      const previous = sendAttempts.current.get(active.id);
+      const key = previous?.payload === serialized ? previous.key : crypto.randomUUID();
+      sendAttempts.current.set(active.id, { payload: serialized, key });
+      // The server may already have committed the run even when fetch rejects.
+      // Keep its key on failure; a changed payload or acknowledged send starts fresh.
+      const started = await startStudioRun(active.id, { ...payload, idempotency_key: key });
+      sendAttempts.current.delete(active.id);
       setMessages((old) => {
         const list = old[active.id] ?? [];
         return { ...old, [active.id]: list.some((item) => item.id === started.user_message.id) ? list : [...list, started.user_message] };
