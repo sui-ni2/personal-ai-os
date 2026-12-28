@@ -116,7 +116,10 @@ export function SettingsGovernancePanel({ providers }: { providers: Provider[] }
   const [budgetError, setBudgetError] = useState("");
   const [usage, setUsage] = useState<Reading<Usage>>("loading");
   const [budget, setBudget] = useState<Reading<Budget>>("loading");
-  const [routing, setRouting] = useState<Routing>({ policy: "STRICT_PROVIDER" });
+  const [routing, setRouting] = useState<Routing>();
+  const [routingRevision, setRoutingRevision] = useState(0);
+  const [routingReadError, setRoutingReadError] = useState(false);
+  const [routingSave, setRoutingSave] = useState<"idle" | "saving" | "saved" | "unconfirmed">("idle");
   const [period, setPeriod] = useState("daily");
   const [limitTokens, setLimitTokens] = useState("100000");
   const [saving, setSaving] = useState(false);
@@ -166,11 +169,12 @@ export function SettingsGovernancePanel({ providers }: { providers: Provider[] }
 
   useEffect(() => {
     const controller = new AbortController();
+    setRoutingReadError(false);
     void apiJson<Routing>("/api/routing", { signal: controller.signal, cache: "no-store" })
       .then((next) => { if (!controller.signal.aborted) setRouting(next); })
-      .catch(() => { /* Core settings remain usable. */ });
+      .catch(() => { if (!controller.signal.aborted) setRoutingReadError(true); });
     return () => controller.abort();
-  }, []);
+  }, [routingRevision]);
 
   async function saveBudget(event: FormEvent) {
     event.preventDefault();
@@ -189,15 +193,24 @@ export function SettingsGovernancePanel({ providers }: { providers: Provider[] }
     } finally { setSaving(false); }
   }
 
+  function editRouting(next: Routing) {
+    setRouting(next);
+    setRoutingSave("idle");
+  }
+
   async function saveRouting(event: FormEvent) {
     event.preventDefault();
-    setSaving(true);
+    if (!routing || routingSave === "saving") return;
+    setRoutingSave("saving");
     try {
       const fallback = routing.policy === "STRICT_PROVIDER" ? {} : { fallback_provider: routing.fallback_provider || null, fallback_model: routing.fallback_model || null };
       const next = await apiJson<Routing>("/api/routing", { method: "PUT", body: JSON.stringify({ policy: routing.policy, ...fallback }) });
       setRouting(next);
-      setSaved("Routing policy saved");
-    } finally { setSaving(false); }
+      setRoutingSave("saved");
+    } catch {
+      // A lost acknowledgement does not tell us whether the server committed.
+      setRoutingSave("unconfirmed");
+    }
   }
 
   function downloadJson(filename: string, value: object) {
@@ -305,7 +318,46 @@ export function SettingsGovernancePanel({ providers }: { providers: Provider[] }
           <button type="button" className="button-quiet mt-2" onClick={() => setBudgetRevision((value) => value + 1)}
             disabled={saving || usage === "loading" || budget === "loading"}>Refresh usage &amp; budget</button>
         </article>
-        <article className="panel p-4 sm:p-5"><h3 className="text-[15px] font-medium">Provider routing</h3><p className="mt-2 text-xs leading-5 text-text-secondary">Fallback preserves authorized workspace context only. Any tool action stays on the selected provider and requires a new confirmation.</p><form className="mt-4 grid gap-3" onSubmit={saveRouting}><label className="text-xs font-medium text-text-secondary">Policy<select className="field mt-1.5 w-full" value={routing.policy} onChange={(event) => setRouting((current) => ({ ...current, policy: event.target.value as Routing["policy"] }))}><option value="STRICT_PROVIDER">Strict provider</option><option value="FALLBACK_ALLOWED">Fallback allowed</option><option value="ASK_BEFORE_FALLBACK">Ask before fallback</option></select></label>{routing.policy !== "STRICT_PROVIDER" && <div className="grid gap-2 sm:grid-cols-2"><label className="text-xs font-medium text-text-secondary">Fallback service<select className="field mt-1.5 w-full" value={routing.fallback_provider || ""} onChange={(event) => { const next = configured.find((item) => item.id === event.target.value); setRouting((current) => ({ ...current, fallback_provider: event.target.value || undefined, fallback_model: next?.models[0] })); }}><option value="">Choose service</option>{configured.map((item) => <option key={item.id} value={item.id}>{item.id}</option>)}</select></label><label className="text-xs font-medium text-text-secondary">Fallback model<select className="field mt-1.5 w-full" value={routing.fallback_model || ""} onChange={(event) => setRouting((current) => ({ ...current, fallback_model: event.target.value || undefined }))}><option value="">Choose model</option>{configured.find((item) => item.id === routing.fallback_provider)?.models.map((model) => <option key={model} value={model}>{model}</option>)}</select></label></div>}<button className="button-secondary" disabled={saving}>{saving ? "Saving…" : "Save routing"}</button></form></article>
+        <article className="panel p-4 sm:p-5">
+          <h3 className="text-[15px] font-medium">Provider routing</h3>
+          <p className="mt-2 text-xs leading-5 text-text-secondary">Fallback preserves authorized workspace context only. Any tool action stays on the selected provider and requires a new confirmation.</p>
+          {!routing ? routingReadError ? (
+            <div className="mt-4 space-y-2">
+              <p role="alert" className="text-sm text-danger">Routing settings could not be loaded. Your stored policy has not been changed by this form.</p>
+              <button type="button" className="button-secondary" onClick={() => setRoutingRevision(value => value + 1)}>Retry loading routing</button>
+            </div>
+          ) : <p role="status" className="mt-4 text-sm text-text-secondary">Loading routing settings…</p> : (
+            <form className="mt-4" onSubmit={saveRouting}>
+              <fieldset className="grid gap-3" aria-label="Provider routing policy" disabled={routingSave === "saving"}>
+                <label className="text-xs font-medium text-text-secondary">Policy
+                  <select className="field mt-1.5 w-full" value={routing.policy} onChange={event => editRouting({ ...routing, policy: event.target.value as Routing["policy"] })}>
+                    <option value="STRICT_PROVIDER">Strict provider</option><option value="FALLBACK_ALLOWED">Fallback allowed</option><option value="ASK_BEFORE_FALLBACK">Ask before fallback</option>
+                  </select>
+                </label>
+                {routing.policy !== "STRICT_PROVIDER" && (
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <label className="text-xs font-medium text-text-secondary">Fallback service
+                      <select className="field mt-1.5 w-full" value={routing.fallback_provider || ""} onChange={event => {
+                        const id = event.target.value;
+                        editRouting({ ...routing, fallback_provider: id || undefined, fallback_model: configured.find(item => item.id === id)?.models[0] });
+                      }}>
+                        <option value="">Choose service</option>{configured.map(item => <option key={item.id} value={item.id}>{item.id}</option>)}
+                      </select>
+                    </label>
+                    <label className="text-xs font-medium text-text-secondary">Fallback model
+                      <select className="field mt-1.5 w-full" value={routing.fallback_model || ""} onChange={event => editRouting({ ...routing, fallback_model: event.target.value || undefined })}>
+                        <option value="">Choose model</option>{configured.find(item => item.id === routing.fallback_provider)?.models.map(model => <option key={model} value={model}>{model}</option>)}
+                      </select>
+                    </label>
+                  </div>
+                )}
+                <button className="button-secondary">{routingSave === "saving" ? "Saving…" : "Save routing"}</button>
+              </fieldset>
+              {routingSave === "saved" && <p role="status" className="mt-2 text-sm text-success">Routing policy saved</p>}
+              {routingSave === "unconfirmed" && <p role="alert" className="mt-2 text-sm text-danger">Routing save could not be confirmed. Your selection is still here. Reload to check the stored policy, or retry this selection.</p>}
+            </form>
+          )}
+        </article>
         <article className="panel p-4 sm:p-5 lg:col-span-2"><div className="flex items-center gap-2"><DatabaseBackup aria-hidden size={17} className="text-text-tertiary" /><h3 className="text-[15px] font-medium">Backup, restore & diagnostics</h3></div><p className="mt-2 text-sm leading-6 text-text-secondary">Before a restore or update, create a verified data backup. Backup archives never include provider credentials. Doctor reports database integrity, migration status, safe configuration booleans, and recovery metadata counts without exposing their contents.</p><div className="mt-3 flex flex-wrap gap-3"><a className="button-quiet px-0 text-accent-hover" href="https://github.com/sui-ni2/personal-ai-os/blob/main/docs/transfer-and-backup.md">Backup & restore guide</a><a className="button-quiet px-0 text-accent-hover" href="https://github.com/sui-ni2/personal-ai-os/blob/main/docs/windows-distribution.md">Windows update & rollback</a><button type="button" className="button-quiet px-0 text-accent-hover" onClick={() => void inspectDoctor()} disabled={lifecycleBusy}><HeartPulse aria-hidden size={15} />Check local setup</button><button type="button" className="button-quiet px-0 text-accent-hover" onClick={() => void downloadDoctorReport()} disabled={lifecycleBusy}><Download aria-hidden size={15} />Download safe Doctor report</button><span className="text-xs text-text-tertiary">Windows signing, Docker, physical devices, and screen readers remain separate external checks.</span></div>{doctorReview && <div className="mt-4 rounded-control bg-surface-subtle p-4 text-sm" role="status" aria-label="Local setup guidance" aria-live="polite"><h4 className="font-medium">{doctorReview.title}</h4><ul className="mt-2 list-disc space-y-2 pl-5 text-text-secondary">{doctorReview.steps.map((step) => <li key={step}>{step}</li>)}</ul></div>}</article>
       </div>
       {saved && <p className="flex items-center gap-2 text-sm text-success" role="status"><Check aria-hidden size={15} />{saved}</p>}
