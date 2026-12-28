@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useRef, useState, type ComponentType } from "react";
 import { ArrowRight, CircleDot, Code2, Dices, FolderKanban, Microscope, Sparkles } from "lucide-react";
 import { apiJson, PROJECTS_CHANGED_EVENT } from "@/lib/api";
 import { ProjectHandoffPanel } from "@/components/project-handoff-panel";
@@ -39,6 +39,7 @@ export function ProjectsGrid() {
   const [lastActivity, setLastActivity] = useState<Record<string, RepositoryEvent>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
+  const draftRevision = useRef(0);
   const [creating, setCreating] = useState(false);
   const [newProjectName, setNewProjectName] = useState("");
   const [newProjectDescription, setNewProjectDescription] = useState("");
@@ -81,6 +82,7 @@ export function ProjectsGrid() {
 
   async function createProject() {
     if (!newProjectName.trim() || !newProjectDescription.trim() || creating) return;
+    const submittedRevision = draftRevision.current;
     setCreating(true);
     setCreateError(null);
     try {
@@ -90,8 +92,10 @@ export function ProjectsGrid() {
       });
       setItems((current) => [...current, created]);
       window.dispatchEvent(new CustomEvent(PROJECTS_CHANGED_EVENT, { detail: created }));
-      setNewProjectName("");
-      setNewProjectDescription("");
+      if (draftRevision.current === submittedRevision) {
+        setNewProjectName("");
+        setNewProjectDescription("");
+      }
     } catch {
       setCreateError("The project could not be created. Confirm the local API is running and try again.");
     } finally {
@@ -109,7 +113,7 @@ export function ProjectsGrid() {
           </div>
           <span className="text-sm text-text-tertiary">{items.length} active</span>
         </div>
-        <form className="mb-4 grid gap-2 rounded-card border border-line bg-surface/45 p-3 sm:grid-cols-[minmax(0,0.7fr)_minmax(0,1fr)_auto]" onSubmit={(event) => { event.preventDefault(); void createProject(); }}>
+        <form className="mb-4 grid gap-2 rounded-card border border-line bg-surface/45 p-3 sm:grid-cols-[minmax(0,0.7fr)_minmax(0,1fr)_auto]" onChange={() => { draftRevision.current++; }} onSubmit={(event) => { event.preventDefault(); void createProject(); }}>
           <label><span className="sr-only">New project name</span><input className="field w-full" value={newProjectName} onChange={(event) => setNewProjectName(event.target.value)} placeholder="Project name" maxLength={120} required /></label>
           <label><span className="sr-only">New project description</span><input className="field w-full" value={newProjectDescription} onChange={(event) => setNewProjectDescription(event.target.value)} placeholder="What are you working on?" maxLength={500} required /></label>
           <button className="button-secondary" disabled={creating}>{creating ? "Creating…" : "Create project"}</button>
