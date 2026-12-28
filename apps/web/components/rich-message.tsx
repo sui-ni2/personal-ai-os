@@ -14,7 +14,32 @@ function inlineContent(text: string): ReactNode[] {
 }
 
 function tableCells(line: string) {
-  return line.trim().replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim());
+  const text = line.trim();
+  const cells: string[] = [];
+  let cell = "";
+  for (let i = text.startsWith("|") ? 1 : 0; i < text.length; i += 1) {
+    const char = text[i];
+    if (char === "\\" && (text[i + 1] === "|" || text[i + 1] === "\\")) {
+      cell += text[i + 1] === "|" ? "|" : "\\\\";
+      i += 1;
+    } else if (char === "|") {
+      cells.push(cell.trim());
+      cell = "";
+      if (i === text.length - 1) return cells;
+    } else {
+      cell += char;
+    }
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+function startsTable(lines: string[], index: number) {
+  // A header needs an actual separator or edge pipe, not just an escaped literal.
+  if (!/(?:^|[^\\])(?:\\\\)*\|/.test(lines[index]) || !lines[index + 1]) return false;
+  const header = tableCells(lines[index]);
+  const markers = tableCells(lines[index + 1]);
+  return header.length === markers.length && markers.every((cell) => /^:?-+:?$/.test(cell));
 }
 
 export function RichMessage({ content }: { content: string }) {
@@ -85,7 +110,7 @@ export function RichMessage({ content }: { content: string }) {
       continue;
     }
 
-    if (line.includes("|") && index + 1 < lines.length && /^\s*\|?\s*:?-+/.test(lines[index + 1])) {
+    if (startsTable(lines, index)) {
       const headers = tableCells(line);
       const rows: string[][] = [];
       index += 2;
@@ -113,7 +138,8 @@ export function RichMessage({ content }: { content: string }) {
       !/^\s*[-*]\s+/.test(lines[index]) &&
       !/^\s*\d+[.)]\s+/.test(lines[index]) &&
       !/^\s*>\s?/.test(lines[index]) &&
-      !lines[index].trim().startsWith("```")
+      !lines[index].trim().startsWith("```") &&
+      !startsTable(lines, index)
     ) {
       paragraph.push(lines[index].trim());
       index += 1;
