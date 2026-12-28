@@ -100,10 +100,29 @@ def _update_state(path: Path) -> dict[str, object]:
     }
 
 
+def _data_directory_health(data_dir: Path) -> dict[str, object]:
+    # First-run diagnostics must not create the configured directory. Find
+    # its filesystem even when more than one component is still missing.
+    probe = data_dir
+    try:
+        while not probe.exists() and probe != probe.parent:
+            probe = probe.parent
+        directory = probe.is_dir()
+        free = shutil.disk_usage(probe if directory else probe.parent).free
+        writable = directory and os.access(probe, os.W_OK | os.X_OK)
+    except OSError:
+        free, writable = None, False
+    return {
+        "location": "configured_local_path_redacted",
+        "exists": data_dir.is_dir(),
+        "writable": writable,
+        "free_bytes": free,
+    }
+
+
 def collect_report(data_dir: Path, install_dir: Path | None = None) -> dict[str, Any]:
     data_dir = data_dir.resolve()
     install_dir = (install_dir or data_dir.parent).resolve()
-    free = shutil.disk_usage(data_dir if data_dir.exists() else data_dir.parent).free
     provider_state = {
         "openai": bool(os.getenv("PERSONAL_AI_OS_OPENAI_API_KEY")),
         "anthropic": bool(os.getenv("PERSONAL_AI_OS_ANTHROPIC_API_KEY")),
@@ -123,12 +142,7 @@ def collect_report(data_dir: Path, install_dir: Path | None = None) -> dict[str,
             "application_version": _application_version(),
             "python": f"{os.sys.version_info.major}.{os.sys.version_info.minor}",
         },
-        "data_directory": {
-            "location": "configured_local_path_redacted",
-            "exists": data_dir.is_dir(),
-            "writable": os.access(data_dir if data_dir.exists() else data_dir.parent, os.W_OK),
-            "free_bytes": free,
-        },
+        "data_directory": _data_directory_health(data_dir),
         "database": _database_report(data_dir),
         "providers": {"configured": provider_state, "values_exposed": False},
         "ollama": {"configured": provider_state["ollama_enabled"], "loopback_port": _port_state(11434)},
