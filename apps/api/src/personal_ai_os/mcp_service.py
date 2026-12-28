@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timezone
 from typing import Any
 
@@ -86,7 +87,11 @@ class ExternalMCPService:
             raise MCPInvocationError("MCP connector is disabled")
         try:
             transport = self.registry.create_transport(connector)
-            tools = await discover_tools(connector.id, transport)
+            try:
+                async with asyncio.timeout(connector.timeout_seconds):
+                    tools = await discover_tools(connector.id, transport)
+            except TimeoutError as exc:
+                raise MCPInvocationError("MCP connector discovery timed out") from exc
             self._set_status(
                 connector, ConnectionStatus.CONNECTED, error=None, seen=True
             )
