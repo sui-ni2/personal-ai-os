@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { Cable, Check, ChevronDown, Database, Gauge, Mic2, Palette, Plus, RefreshCw, Server, ShieldCheck, Smartphone } from "lucide-react";
 import { apiJson } from "@/lib/api";
 import { setExperienceMode, useExperienceMode } from "@/lib/experience-mode";
@@ -61,9 +61,12 @@ export function SettingsPanel() {
   const experienceMode = useExperienceMode();
   const { preference, resolvedTheme } = useTheme();
   const [settings, setSettings] = useState<Settings>();
-  const [provider, setProvider] = useState("");
-  const [model, setModel] = useState("");
-  const [saved, setSaved] = useState(false);
+  const [draft, setDraft] = useState<{ provider: string; model: string } | null>(null);
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+  const savingDefaults = useRef(false);
+  const defaultsRevision = useRef(0);
+  const provider = draft?.provider ?? settings?.default_provider ?? "";
+  const model = draft?.model ?? settings?.default_model ?? "";
   const [connectorName, setConnectorName] = useState("");
   const [transport, setTransport] = useState<"http" | "stdio">("http");
   const [endpoint, setEndpoint] = useState("");
@@ -77,15 +80,18 @@ export function SettingsPanel() {
   const [providerChecks, setProviderChecks] = useState<Record<string, ProviderCheck | "checking">>({});
 
   async function load() {
+    const revision = defaultsRevision.current;
     try {
       const [item, realtimeStatus] = await Promise.all([
         apiJson<Settings>("/api/settings"),
         apiJson<RealtimeStatus>("/api/realtime/status"),
       ]);
-      setSettings(item);
+      // Other controls refresh this catalog. A read started before a confirmed save
+      // can update the catalog, but must not roll the saved defaults back.
+      setSettings((current) => current && revision !== defaultsRevision.current
+        ? { ...item, default_provider: current.default_provider, default_model: current.default_model }
+        : item);
       setRealtime(realtimeStatus);
-      setProvider(item.default_provider);
-      setModel(item.default_model);
       if (!command && item.mcp.stdio_command_aliases.length) setCommand(item.mcp.stdio_command_aliases[0]);
       setLoadError(false);
     } catch {
@@ -103,7 +109,12 @@ export function SettingsPanel() {
       microphone: Boolean(window.isSecureContext && navigator.mediaDevices?.getUserMedia),
     });
   }, []);
-  const selected = useMemo(() => settings?.providers.find((item) => item.id === provider), [provider, settings]);
+  useEffect(() => {
+    if (saveState !== "saved") return;
+    const timeout = window.setTimeout(() => setSaveState("idle"), 1800);
+    return () => window.clearTimeout(timeout);
+  }, [saveState]);
+  const selected = settings?.providers.find((item) => item.id === provider);
   const interfaceModeCard = (
     <section className="panel p-4 sm:p-5" aria-labelledby="interface-mode-settings">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -145,13 +156,29 @@ export function SettingsPanel() {
 
   async function submitDefaults(event: FormEvent) {
     event.preventDefault();
-    const item = await apiJson<Settings>("/api/settings", {
-      method: "PATCH",
-      body: JSON.stringify({ default_provider: provider, default_model: model }),
-    });
-    setSettings(item);
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 1800);
+    if (savingDefaults.current || !selected?.models.includes(model)) return;
+    savingDefaults.current = true;
+    setSaveState("saving");
+    try {
+      const item = await apiJson<Settings>("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ default_provider: provider, default_model: model }),
+      });
+      defaultsRevision.current += 1;
+      setSettings((current) => current
+        ? { ...current, default_provider: item.default_provider, default_model: item.default_model }
+        : item);
+      if (item.default_provider !== provider || item.default_model !== model) {
+        setSaveState("error");
+        return;
+      }
+      setDraft(null);
+      setSaveState("saved");
+    } catch {
+      setSaveState("error");
+    } finally {
+      savingDefaults.current = false;
+    }
   }
 
   async function checkProvider(providerId: string) {
@@ -271,18 +298,19 @@ export function SettingsPanel() {
             <h3 className="text-[15px] font-medium">Default AI</h3>
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
               <label className="text-xs font-medium text-text-secondary">AI service
-                <select className="field mt-1.5 w-full" value={provider} onChange={(event) => { const id = event.target.value; setProvider(id); setModel(settings.providers.find((item) => item.id === id)?.models[0] || ""); }}>
+                <select className="field mt-1.5 w-full" value={provider} disabled={saveState === "saving"} onChange={(event) => { const id = event.target.value; setDraft({ provider: id, model: settings.providers.find((item) => item.id === id)?.models[0] || "" }); setSaveState("idle"); }}>
                   {settings.providers.map((item) => <option key={item.id} value={item.id}>{providerName(item.id)}</option>)}
                 </select>
               </label>
               <label className="text-xs font-medium text-text-secondary">Model
-                <select className="field mt-1.5 w-full" value={model} onChange={(event) => setModel(event.target.value)}>
+                <select className="field mt-1.5 w-full" value={model} disabled={saveState === "saving"} onChange={(event) => { setDraft({ provider, model: event.target.value }); setSaveState("idle"); }}>
                   {(selected?.models || []).map((item) => <option key={item} value={item}>{item}</option>)}
                 </select>
               </label>
             </div>
-            <button className="button-primary mt-4 w-full">{saved ? <><Check aria-hidden size={17} />Saved</> : "Save default"}</button>
-            <p className="sr-only" role="status" aria-live="polite">{saved ? "Default model saved." : ""}</p>
+            <button className="button-primary mt-4 w-full" disabled={saveState === "saving" || !selected?.models.includes(model)}>{saveState === "saved" ? <><Check aria-hidden size={17} />Saved</> : saveState === "saving" ? "Saving…" : "Save default"}</button>
+            <p className="sr-only" role="status" aria-live="polite">{saveState === "saved" ? "Default model saved." : ""}</p>
+            {saveState === "error" && <p className="mt-2 text-sm text-danger" role="alert">The default model could not be confirmed. Your selection is still here; retry or reload to check.</p>}
           </form>
         </div>
       </section>
