@@ -15,9 +15,11 @@ CHANGELOG_FILE = ROOT / "CHANGELOG.md"
 README_FILE = ROOT / "README.md"
 SECURITY_FILE = ROOT / "SECURITY.md"
 INTERNAL_PREFIX = "personal-ai-os-"
-EXACT_PIN_RE = re.compile(
-    r"^([A-Za-z0-9_.-]+)(?:\[[^\]]+\])?\s*==\s*([^\s;]+)"
-)
+DISTRIBUTION_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*")
+EXTRAS_RE = re.compile(r"^\[[^\]]+\]")
+EXACT_PIN_RE = re.compile(r"==\s*([^\s,;()]+)")
+
+
 RUNTIME_VERSION_RE = re.compile(r'^__version__\s*=\s*["\']([^"\']+)["\']\s*$', re.MULTILINE)
 SEMVER_RE = re.compile(
     r"^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$"
@@ -36,6 +38,11 @@ SUPPORTED_SECTION_RE = re.compile(
 SECURITY_STABLE_RE = re.compile(
     r"current stable `v(\d+)\.(\d+)\.x` release line"
 )
+
+
+def normalized_name(name: str) -> str:
+    # Python distribution names are case-insensitive; runs of -, _, and . are equivalent.
+    return re.sub(r"[-_.]+", "-", name).lower()
 
 
 @dataclass(frozen=True)
@@ -218,7 +225,10 @@ def main() -> int:
         print(f"::error title=Internal package version check::{exc}")
         return 1
 
-    internal = {project.name: project for project in projects if project.name.startswith(INTERNAL_PREFIX)}
+    internal = {
+        project.name: project for project in projects
+        if normalized_name(project.name).startswith(INTERNAL_PREFIX)
+    }
     if not internal:
         print("::error title=Internal package version check::No internal editable packages found")
         return 1
@@ -236,30 +246,29 @@ def main() -> int:
         except ValueError as exc:
             errors.append(str(exc))
 
+        internal_names = {normalized_name(name) for name in internal}
         for project in internal.values():
             for dependency in project.dependencies:
-                dependency_name = dependency.split(";", 1)[0].strip()
-                match = EXACT_PIN_RE.match(dependency_name)
-
-                referenced_name: str | None = None
-                for name in internal:
-                    if dependency_name == name or dependency_name.startswith(
-                        (f"{name}==", f"{name} ", f"{name}[")
-                    ):
-                        referenced_name = name
-                        break
-
-                if referenced_name is None:
+                requirement = dependency.split(";", 1)[0].strip()
+                name = DISTRIBUTION_NAME_RE.match(requirement)
+                if name is None:
+                    continue
+                referenced_name = normalized_name(name.group())
+                if referenced_name not in internal_names:
                     continue
 
-                if match is None or match.group(1) != referenced_name:
+                spec = EXTRAS_RE.sub("", requirement[name.end():].strip(), count=1).strip()
+                if spec.startswith("(") and spec.endswith(")"):
+                    spec = spec[1:-1].strip()
+                match = EXACT_PIN_RE.fullmatch(spec)
+                if match is None:
                     errors.append(
                         f"{project.name} must pin {referenced_name} exactly to =={expected_version}; "
                         f"found {dependency!r}"
                     )
                     continue
 
-                pinned_version = match.group(2)
+                pinned_version = match.group(1)
                 if pinned_version != expected_version:
                     errors.append(
                         f"{project.name} pins {referenced_name}=={pinned_version}, "
