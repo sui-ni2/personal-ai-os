@@ -83,6 +83,7 @@ export function MemoryManager() {
   const [saved, setSaved] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftText, setDraftText] = useState("");
+  const [editSaving, setEditSaving] = useState(false);
 
   async function load() {
     try {
@@ -185,8 +186,20 @@ export function MemoryManager() {
         body: JSON.stringify(values),
       });
       await load();
+      return true;
     } catch {
-      setMutationError("The memory could not be updated. Try again after the API reconnects.");
+      setMutationError("The memory update could not be confirmed. Check the local API before retrying.");
+      return false;
+    }
+  }
+
+  async function saveEdit(item: Memory) {
+    if (editSaving || editingId !== item.id || !draftText.trim()) return;
+    setEditSaving(true);
+    try {
+      if (await update(item, { text: draftText.trim() })) setEditingId(null);
+    } finally {
+      setEditSaving(false);
     }
   }
 
@@ -292,15 +305,22 @@ export function MemoryManager() {
                 {item.status !== "active" && <Archive aria-label={item.status} size={16} className="text-text-tertiary" />}
               </div>
               {editingId === item.id ? (
-                <div className="mt-4 space-y-2"><textarea aria-label="Edit memory" className="textarea-field min-h-28 w-full" value={draftText} onChange={(event) => setDraftText(event.target.value)} /><div className="flex gap-2"><button className="button-secondary text-xs" onClick={() => { void update(item, { text: draftText.trim() }); setEditingId(null); }}>Save edit</button><button className="button-quiet text-xs" onClick={() => setEditingId(null)}>Cancel</button></div></div>
+                <div className="mt-4 space-y-2">
+                  <textarea aria-label="Edit memory" className="textarea-field min-h-28 w-full" value={draftText}
+                    disabled={editSaving} onChange={(event) => setDraftText(event.target.value)} />
+                  <div className="flex gap-2">
+                    <button className="button-secondary text-xs" disabled={editSaving || !draftText.trim()} onClick={() => void saveEdit(item)}>Save edit</button>
+                    <button className="button-quiet text-xs" disabled={editSaving} onClick={() => setEditingId(null)}>Cancel</button>
+                  </div>
+                </div>
               ) : <p className="mt-4 flex-1 text-[15px] leading-7 sm:mt-5">{item.text}</p>}
               <div className="mt-5 flex items-center justify-between gap-4 border-t border-line pt-4">
                 <p className="truncate text-xs text-text-tertiary">{item.project_id ? projectNames.get(item.project_id) ?? item.project_id : "Global"} · {item.source}</p>
-                <div className="flex shrink-0 gap-1"><button className="button-quiet px-2 text-xs" aria-label="Edit memory" onClick={() => { setEditingId(item.id); setDraftText(item.text); }}><Pencil aria-hidden size={14} /></button>{item.status === "active" ? <button className="button-quiet px-2 text-xs" onClick={() => void update(item, { status: "inactive" })}>Pause</button> : <button className="button-quiet px-2 text-xs" onClick={() => void update(item, { status: "active" })}>{item.status === "inactive" ? "Activate" : "Accept"}</button>}</div>
+                <div className="flex shrink-0 gap-1"><button className="button-quiet px-2 text-xs" aria-label="Edit memory" disabled={editSaving || editingId === item.id} onClick={() => { setEditingId(item.id); setDraftText(item.text); }}><Pencil aria-hidden size={14} /></button>{item.status === "active" ? <button className="button-quiet px-2 text-xs" disabled={editingId === item.id} onClick={() => void update(item, { status: "inactive" })}>Pause</button> : <button className="button-quiet px-2 text-xs" disabled={editingId === item.id} onClick={() => void update(item, { status: "active" })}>{item.status === "inactive" ? "Activate" : "Accept"}</button>}</div>
               </div>
               {["proposed", "conflict_review_required"].includes(item.status) && (
-                <div className="mt-3 flex flex-wrap gap-2 rounded-small bg-surface-subtle p-3">
-                  <p className="w-full text-xs text-text-secondary">Review before this memory can affect future context.</p>
+                <fieldset disabled={editingId === item.id} aria-label="Review memory" className="mt-3 flex flex-wrap gap-2 rounded-small bg-surface-subtle p-3">
+                  <p className="w-full text-xs text-text-secondary">{editingId === item.id ? "Save or cancel your edit before reviewing this memory." : "Review before this memory can affect future context."}</p>
                   <button className="button-secondary text-xs" onClick={() => void update(item, { status: "active" })}>Accept</button>
                   <button className="button-quiet text-xs" onClick={() => void update(item, { status: "rejected" })}><XCircle aria-hidden size={14} />Reject</button>
                   {item.status === "conflict_review_required" && <>
@@ -311,7 +331,7 @@ export function MemoryManager() {
                       retry={() => setCatalogRevision(revision => revision + 1)}
                       onKeep={id => resolve(item, { action: "keep_both", scope_project_id: id })} />
                   </>}
-                </div>
+                </fieldset>
               )}
               <details className="mt-2">
                 <summary className="flex min-h-11 cursor-pointer items-center text-xs text-text-tertiary">Details</summary>
