@@ -18,6 +18,8 @@ from .gateway import MCPInvocationError
 
 PROTOCOL_VERSION = "2026-07-28"
 DNS_RESOLUTION_TIMEOUT_SECONDS = 5.0
+MAX_DISCOVERY_PAGES = 32
+MAX_DISCOVERED_TOOLS = 4096
 
 
 def mcp_request(method: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -231,37 +233,59 @@ class StdioMCPTransport:
             raise MCPInvocationError("stdio MCP connector timed out") from exc
         finally:
             if process.returncode is None:
-                process.terminate()
+                try:
+                    process.terminate()
+                except ProcessLookupError:
+                    pass
                 try:
                     await asyncio.wait_for(process.wait(), timeout=1)
-                except TimeoutError:
-                    process.kill()
+                except (TimeoutError, asyncio.CancelledError) as exc:
+                    # The overall discovery deadline may expire during cleanup.
+                    # Reap the already-started process before propagating cancellation.
+                    if process.returncode is None:
+                        try:
+                            process.kill()
+                        except ProcessLookupError:
+                            pass
                     await process.wait()
+                    if isinstance(exc, asyncio.CancelledError):
+                        raise
 
 
 async def discover_tools(
     connector_id: str, transport: ExternalMCPTransport
 ) -> list[DiscoveredTool]:
-    response = await transport.request(mcp_request("tools/list"))
-    result = parse_result(response)
-    tools = result.get("tools")
-    if not isinstance(tools, list):
-        raise MCPInvocationError("MCP tools/list result is invalid")
     discovered: list[DiscoveredTool] = []
-    for item in tools:
-        if not isinstance(item, dict) or not isinstance(item.get("name"), str):
-            raise MCPInvocationError("MCP tools/list contains an invalid tool")
-        discovered.append(
-            DiscoveredTool(
-                name=item["name"],
-                description=str(item.get("description") or ""),
-                input_schema=item.get("inputSchema")
-                if isinstance(item.get("inputSchema"), dict)
-                else {},
-                connector_id=connector_id,
+    seen: set[str] = set()
+    cursor: str | None = None
+    for _ in range(MAX_DISCOVERY_PAGES):
+        params = {} if cursor is None else {"cursor": cursor}
+        result = parse_result(await transport.request(mcp_request("tools/list", params)))
+        tools = result.get("tools")
+        if not isinstance(tools, list):
+            raise MCPInvocationError("MCP tools/list result is invalid")
+        if len(discovered) + len(tools) > MAX_DISCOVERED_TOOLS:
+            raise MCPInvocationError("MCP discovery exceeded the tool limit")
+        for item in tools:
+            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
+                raise MCPInvocationError("MCP tools/list contains an invalid tool")
+            discovered.append(
+                DiscoveredTool(
+                    name=item["name"],
+                    description=str(item.get("description") or ""),
+                    input_schema=item.get("inputSchema")
+                    if isinstance(item.get("inputSchema"), dict)
+                    else {},
+                    connector_id=connector_id,
+                )
             )
-        )
-    return discovered
+        cursor = result.get("nextCursor")
+        if cursor is None:
+            return discovered
+        if not isinstance(cursor, str) or cursor in seen:
+            raise MCPInvocationError("MCP tools/list returned an invalid or repeated cursor")
+        seen.add(cursor)
+    raise MCPInvocationError("MCP discovery exceeded the page limit")
 
 
 async def call_tool(
