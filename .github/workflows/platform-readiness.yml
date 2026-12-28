@@ -60,6 +60,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
       - name: Set up Python
+        id: setup_python
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
@@ -75,7 +76,9 @@ jobs:
           node-version: "24"
           cache: pnpm
       - name: Verify Windows first-run bootstrap end to end
-        run: ./scripts/setup-windows.ps1
+        env:
+          BOOTSTRAP_PYTHON: ${{ steps.setup_python.outputs.python-path }}
+        run: ./scripts/setup-windows.ps1 -PythonPath $env:BOOTSTRAP_PYTHON
 
   hosted-build:
     name: Hosted vinext build
