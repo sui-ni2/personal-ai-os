@@ -75,6 +75,9 @@ export function ChatWorkspace() {
   const [model, setModel] = useState("");
   const [project, setProject] = useState("general");
   const [projectFilter, setProjectFilter] = useState("all");
+  const historyFilter = useRef("all");
+  const historyRequest = useRef(0);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [conversationId, setConversationId] = useState<string>();
   const [input, setInput] = useState("");
   const [useMcp, setUseMcp] = useState(false);
@@ -297,12 +300,28 @@ export function ChatWorkspace() {
     setToolName(id === "local-reference" ? "system.echo" : connector?.allowed_tools[0] || "");
   }
 
-  async function loadConversations(filter = projectFilter) {
+  async function loadConversations() {
+    // A send or new-conversation request may finish after the user changes filters.
+    const filter = historyFilter.current;
+    const request = ++historyRequest.current;
     const query = filter === "all" ? "" : `?project_id=${encodeURIComponent(filter)}`;
-    const data = await apiJson<{ items: Conversation[] }>(`/api/conversations${query}`);
-    setConversations(data.items);
+    setHistoryLoading(true);
     setHistoryRefreshError(false);
-    return data.items;
+    try {
+      const data = await apiJson<{ items: Conversation[] }>(`/api/conversations${query}`);
+      if (request === historyRequest.current) setConversations(data.items);
+    } catch {
+      if (request === historyRequest.current) setHistoryRefreshError(true);
+    } finally {
+      if (request === historyRequest.current) setHistoryLoading(false);
+    }
+  }
+
+  function changeHistoryFilter(filter: string) {
+    historyFilter.current = filter;
+    setProjectFilter(filter);
+    setConversations([]);
+    void loadConversations();
   }
 
   async function openConversation(id: string, restore?: { savedId: string | null; cancelled: () => boolean }) {
@@ -443,11 +462,7 @@ export function ChatWorkspace() {
     } finally {
       // A read-only history refresh is useful even after an interrupted send.
       // Its failure must not replace a response the server already completed.
-      try {
-        await loadConversations();
-      } catch {
-        setHistoryRefreshError(true);
-      }
+      await loadConversations();
     }
   }
 
@@ -492,6 +507,7 @@ export function ChatWorkspace() {
       );
       setMessages((current) => [...current, { id: saved.message.id, role, content: normalized }]);
       setConversations((current) => {
+        if (historyFilter.current !== "all" && (saved.conversation.project_id ?? "general") !== historyFilter.current) return current;
         const exists = current.some((item) => item.id === saved.conversation.id);
         return exists
           ? current.map((item) => item.id === saved.conversation.id ? saved.conversation : item)
@@ -722,14 +738,14 @@ export function ChatWorkspace() {
   const history = (
     <div className="space-y-4">
       <div className="flex gap-2">
-        <select className="field min-w-0 flex-1" value={projectFilter} onChange={(event) => { setProjectFilter(event.target.value); void loadConversations(event.target.value); }} aria-label="Filter conversations by project">
+        <select className="field min-w-0 flex-1" value={projectFilter} onChange={(event) => changeHistoryFilter(event.target.value)} aria-label="Filter conversations by project">
           <option value="all">All projects</option>{projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
         <button className="icon-button border border-line" onClick={() => void createConversation().then(() => { if (historyOpen) closeHistory(); })} disabled={!model || running} aria-label="New conversation"><Plus aria-hidden size={18} /></button>
       </div>
-      {historyRefreshError && <p role="status" className="px-3 text-xs text-warning">Conversation history could not refresh. Reload the page to see the latest list.</p>}
+      {historyRefreshError && <p role="status" className="px-3 text-xs text-warning">Conversation history could not refresh. <button type="button" className="button-quiet px-1 text-xs" onClick={() => void loadConversations()}>Retry history</button></p>}
       <div className="scrollbar-subtle max-h-[calc(100vh-180px)] space-y-1.5 overflow-y-auto pr-1">
-        {conversations.length === 0 && <p className="rounded-control bg-surface-subtle/55 px-3 py-4 text-sm leading-6 text-text-secondary">No conversations yet.</p>}
+        {conversations.length === 0 && !historyRefreshError && <p className="rounded-control bg-surface-subtle/55 px-3 py-4 text-sm leading-6 text-text-secondary">{historyLoading ? "Loading conversation history…" : "No conversations yet."}</p>}
         {conversations.map((item) => <button key={item.id} className={`min-h-11 w-full rounded-control px-3 py-3 text-left ${item.id === conversationId ? "bg-accent-soft" : "hover:bg-surface-subtle"}`} onClick={() => void openConversation(item.id)} disabled={running || loadingConversation} aria-current={item.id === conversationId ? "true" : undefined}><span className="block truncate text-sm font-medium">{item.title}</span><span className="mt-1 block truncate text-xs text-text-tertiary">{projectNameById.get(item.project_id ?? "general") ?? item.project_id ?? "General"} · {new Date(item.updated_at).toLocaleDateString()}</span></button>)}
       </div>
     </div>
