@@ -105,37 +105,51 @@ class ProjectRecoveryService:
 
     @staticmethod
     def _migrate(connection: sqlite3.Connection) -> None:
-        connection.execute(
-            "CREATE TABLE IF NOT EXISTS project_recovery_schema_migrations "
-            "(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
-        )
-        applied = {
-            row["version"]
-            for row in connection.execute(
-                "SELECT version FROM project_recovery_schema_migrations"
-            )
-        }
-        if 1 in applied:
+        version_query = "SELECT 1 FROM project_recovery_schema_migrations WHERE version = 1"
+        # Existing stores can continue to serve reads while another connection
+        # reserves the writer. Only first-open (or unapplied migration) needs
+        # exclusive writer reservation.
+        if (
+            connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+                "AND name = 'project_recovery_schema_migrations'"
+            ).fetchone() is not None
+            and connection.execute(version_query).fetchone() is not None
+        ):
             return
-        connection.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS recovery_sessions (
-                id TEXT PRIMARY KEY,
-                status TEXT NOT NULL,
-                evidence_json TEXT NOT NULL,
-                version INTEGER NOT NULL,
-                started_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                closed_at TEXT
-            );
-            CREATE INDEX IF NOT EXISTS recovery_sessions_status_updated
-                ON recovery_sessions(status, updated_at DESC);
-            """
-        )
-        connection.execute(
-            "INSERT INTO project_recovery_schema_migrations(version, applied_at) VALUES (1, ?)",
-            (_now(),),
-        )
+
+        # Serialize the actual migration, not just its receipt. Recheck after
+        # acquiring the writer: another first-open may already have finished.
+        # Do not use executescript(), which commits an open transaction.
+        with connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS project_recovery_schema_migrations "
+                "(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+            )
+            if connection.execute(version_query).fetchone() is not None:
+                return
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS recovery_sessions (
+                    id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    evidence_json TEXT NOT NULL,
+                    version INTEGER NOT NULL,
+                    started_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    closed_at TEXT
+                )
+                """
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS recovery_sessions_status_updated "
+                "ON recovery_sessions(status, updated_at DESC)"
+            )
+            connection.execute(
+                "INSERT INTO project_recovery_schema_migrations(version, applied_at) VALUES (1, ?)",
+                (_now(),),
+            )
 
     @staticmethod
     def _row_to_session(row: sqlite3.Row) -> dict[str, Any]:
