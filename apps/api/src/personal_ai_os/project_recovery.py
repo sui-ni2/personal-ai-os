@@ -281,11 +281,16 @@ class ProjectRecoveryService:
                 )
             new_version = expected_version + 1
             evidence = self._checkpoint_metadata(summary)
-            connection.execute(
+            updated = connection.execute(
                 "UPDATE recovery_sessions SET evidence_json = ?, version = ?, updated_at = ? "
-                "WHERE id = ?",
-                (json.dumps(evidence, separators=(",", ":")), new_version, now, session_id),
+                "WHERE id = ? AND status = ? AND version = ?",
+                (
+                    json.dumps(evidence, separators=(",", ":")), new_version, now,
+                    session_id, _SESSION_ACTIVE, expected_version,
+                ),
             )
+            if updated.rowcount != 1:
+                raise ProjectRecoveryConflict("Recovery session changed before checkpoint")
         self.audit_database.add_repository_event(
             event_type="project_recovery.checkpointed",
             summary="Checkpointed private project recovery metadata",
@@ -392,11 +397,13 @@ class ProjectRecoveryService:
                     f"current={current['version']}, expected={expected_version}"
                 )
             new_version = expected_version + 1
-            connection.execute(
+            updated = connection.execute(
                 "UPDATE recovery_sessions SET status = ?, version = ?, updated_at = ?, closed_at = ? "
-                "WHERE id = ?",
-                (_SESSION_CLOSED, new_version, now, now, session_id),
+                "WHERE id = ? AND status = ? AND version = ?",
+                (_SESSION_CLOSED, new_version, now, now, session_id, _SESSION_ACTIVE, expected_version),
             )
+            if updated.rowcount != 1:
+                raise ProjectRecoveryConflict("Recovery session changed before close")
         self.audit_database.add_repository_event(
             event_type="project_recovery.session_closed",
             summary="Closed private project recovery session",
