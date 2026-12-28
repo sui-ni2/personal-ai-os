@@ -57,7 +57,7 @@ def build_backup(data_dir: Path, output_dir: Path) -> Path:
                     continue
                 destination = staged_dir / name
                 try:
-                    if source.suffix in {".db", ".sqlite", ".sqlite3"}:
+                    if source.suffix.lower() in {".db", ".sqlite", ".sqlite3"}:
                         snapshot_database(source, destination)
                     elif not name.endswith(("-wal", "-shm", "-journal")):
                         shutil.copy2(source, destination)
