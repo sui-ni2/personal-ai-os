@@ -10,12 +10,16 @@ import zipfile
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import quote
 from uuid import uuid4
 
 
 def snapshot_database(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(source)) as source_db, closing(
+    # Never create a database that disappeared after os.walk listed it. Preserve
+    # SQLite's normal journal recovery, and treat URI delimiters as filename data.
+    source_uri = f"file:{quote(os.fsencode(source), safe='')}?mode=rw"
+    with closing(sqlite3.connect(source_uri, uri=True)) as source_db, closing(
         sqlite3.connect(destination)
     ) as destination_db:
         source_db.backup(destination_db)
