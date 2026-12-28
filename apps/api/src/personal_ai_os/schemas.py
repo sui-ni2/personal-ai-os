@@ -8,6 +8,12 @@ from personal_ai_os_core import MemoryStatus
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 
+# Generated ids can include the full project name and a duplicate suffix up to
+# "-999". These ids already exist in saved projects; never truncate or rename them.
+_PROJECT_NAME_LIMIT = 120
+_REGISTERED_PROJECT_ID_LIMIT = _PROJECT_NAME_LIMIT + len("-999")
+
+
 _SAFE_WORKFLOW_VALUE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
@@ -51,11 +57,17 @@ class ToolActionConfirmation(BaseModel):
 
 class BudgetPolicyUpdate(BaseModel):
     scope_type: Literal["tenant", "project"]
-    scope_id: str = Field(min_length=1, max_length=120)
+    scope_id: str = Field(min_length=1, max_length=_REGISTERED_PROJECT_ID_LIMIT)
     period: Literal["daily", "weekly", "monthly"]
     limit_tokens: int = Field(ge=1, le=10_000_000_000)
     warn_percent: int = Field(default=80, ge=1, le=100)
     hard_limit: bool = True
+
+    @model_validator(mode="after")
+    def validate_tenant_scope_length(self):
+        if self.scope_type == "tenant" and len(self.scope_id) > 120:
+            raise ValueError("Tenant scope ID must have at most 120 characters")
+        return self
 
 
 class RoutingSettingsUpdate(BaseModel):
@@ -113,7 +125,7 @@ class MemoryUpdate(BaseModel):
 
 class MemoryConflictResolution(BaseModel):
     action: Literal["keep_existing", "replace", "merge", "keep_both"]
-    scope_project_id: str | None = Field(default=None, max_length=80, pattern=r"^[A-Za-z0-9_.-]+$")
+    scope_project_id: str | None = Field(default=None, max_length=_REGISTERED_PROJECT_ID_LIMIT, pattern=r"^[A-Za-z0-9_.-]+$")
 
 
 class ProjectStatePut(BaseModel):
@@ -128,7 +140,7 @@ class ProjectStatePut(BaseModel):
 
 
 class UserProjectCreate(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
+    name: str = Field(min_length=1, max_length=_PROJECT_NAME_LIMIT)
     description: str = Field(min_length=1, max_length=500)
     project_id: str | None = Field(
         default=None,
