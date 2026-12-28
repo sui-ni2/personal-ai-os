@@ -6,6 +6,8 @@ import { apiJson, PROJECTS_CHANGED_EVENT } from "@/lib/api";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui-states";
 
 type ProjectOption = { id: string; name: string };
+type CatalogState = "loading" | "ready" | "error";
+type ConflictDecision = { action: "keep_existing" | "replace" | "merge" } | { action: "keep_both"; scope_project_id: string };
 type ProjectScope = { filter: string | null; override: string | null };
 type MemoryStatus = "proposed" | "active" | "inactive" | "rejected" | "stale" | "expired" | "superseded" | "conflict_review_required";
 
@@ -29,6 +31,35 @@ type Memory = {
 const filters = ["all", "rule", "preference", "project", "fact"] as const;
 const statusFilters = ["active", "review", "inactive", "all"] as const;
 
+// Each conflict has its own explicit destination. The server is still authoritative
+// about whether that project already has an active rule with the same key.
+function KeepBothControl({ projects, catalogState, retry, onKeep }: {
+  projects: ProjectOption[];
+  catalogState: CatalogState;
+  retry: () => void;
+  onKeep: (project: string) => Promise<void>;
+}) {
+  const [projectId, setProjectId] = useState("");
+  const [pending, setPending] = useState(false);
+  const available = catalogState === "ready" && projects.some(project => project.id === projectId);
+  async function keep() {
+    if (!available || pending) return;
+    setPending(true);
+    try { await onKeep(projectId); } finally { setPending(false); }
+  }
+  return <div className="flex w-full flex-wrap items-end gap-2">
+    <label className="text-xs font-medium text-text-secondary">Destination for this memory
+      <select className="field mt-1 w-full" disabled={catalogState !== "ready" || pending}
+        value={available ? projectId : ""} onChange={event => setProjectId(event.target.value)}>
+        <option value="">Choose a project</option>
+        {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
+      </select>
+    </label>
+    <button type="button" className="button-secondary text-xs" disabled={!available || pending} onClick={() => void keep()}>Keep both</button>
+    {catalogState === "error" && <button type="button" className="button-quiet text-xs" onClick={retry}>Retry project choices</button>}
+  </div>;
+}
+
 export function MemoryManager() {
   const [items, setItems] = useState<Memory[]>([]);
   const [text, setText] = useState("");
@@ -36,7 +67,7 @@ export function MemoryManager() {
   const [type, setType] = useState("fact");
   const [projects, setProjects] = useState<ProjectOption[]>([{ id: "general", name: "General" }]);
   const [scope, setScope] = useState<ProjectScope>({ filter: null, override: null });
-  const [catalogState, setCatalogState] = useState<"loading" | "ready" | "error">("loading");
+  const [catalogState, setCatalogState] = useState<CatalogState>("loading");
   const [catalogRevision, setCatalogRevision] = useState(0);
   const projectFilter = scope.filter;
   // Derive the default directly from the view, even before its catalog loads.
@@ -159,12 +190,12 @@ export function MemoryManager() {
     }
   }
 
-  async function resolve(item: Memory, action: "keep_existing" | "replace" | "merge" | "keep_both") {
+  async function resolve(item: Memory, decision: ConflictDecision) {
     setMutationError("");
     try {
       await apiJson(`/api/memory/${item.id}/resolve`, {
         method: "POST",
-        body: JSON.stringify(action === "keep_both" ? { action, scope_project_id: "general" } : { action }),
+        body: JSON.stringify(decision),
       });
       await load();
     } catch {
@@ -267,7 +298,21 @@ export function MemoryManager() {
                 <p className="truncate text-xs text-text-tertiary">{item.project_id ? projectNames.get(item.project_id) ?? item.project_id : "Global"} · {item.source}</p>
                 <div className="flex shrink-0 gap-1"><button className="button-quiet px-2 text-xs" aria-label="Edit memory" onClick={() => { setEditingId(item.id); setDraftText(item.text); }}><Pencil aria-hidden size={14} /></button>{item.status === "active" ? <button className="button-quiet px-2 text-xs" onClick={() => void update(item, { status: "inactive" })}>Pause</button> : <button className="button-quiet px-2 text-xs" onClick={() => void update(item, { status: "active" })}>{item.status === "inactive" ? "Activate" : "Accept"}</button>}</div>
               </div>
-              {["proposed", "conflict_review_required"].includes(item.status) && <div className="mt-3 flex flex-wrap gap-2 rounded-small bg-surface-subtle p-3"><p className="w-full text-xs text-text-secondary">Review before this memory can affect future context.</p><button className="button-secondary text-xs" onClick={() => void update(item, { status: "active" })}>Accept</button><button className="button-quiet text-xs" onClick={() => void update(item, { status: "rejected" })}><XCircle aria-hidden size={14} />Reject</button>{item.status === "conflict_review_required" && <><button className="button-quiet text-xs" onClick={() => void resolve(item, "replace")}>Replace existing</button><button className="button-quiet text-xs" onClick={() => void resolve(item, "merge")}>Use edited merge</button><button className="button-quiet text-xs" onClick={() => void resolve(item, "keep_existing")}>Keep existing</button><button className="button-quiet text-xs" onClick={() => void resolve(item, "keep_both")}>Keep both in General</button></>}</div>}
+              {["proposed", "conflict_review_required"].includes(item.status) && (
+                <div className="mt-3 flex flex-wrap gap-2 rounded-small bg-surface-subtle p-3">
+                  <p className="w-full text-xs text-text-secondary">Review before this memory can affect future context.</p>
+                  <button className="button-secondary text-xs" onClick={() => void update(item, { status: "active" })}>Accept</button>
+                  <button className="button-quiet text-xs" onClick={() => void update(item, { status: "rejected" })}><XCircle aria-hidden size={14} />Reject</button>
+                  {item.status === "conflict_review_required" && <>
+                    <button className="button-quiet text-xs" onClick={() => void resolve(item, { action: "replace" })}>Replace existing</button>
+                    <button className="button-quiet text-xs" onClick={() => void resolve(item, { action: "merge" })}>Use edited merge</button>
+                    <button className="button-quiet text-xs" onClick={() => void resolve(item, { action: "keep_existing" })}>Keep existing</button>
+                    <KeepBothControl projects={projects} catalogState={catalogState}
+                      retry={() => setCatalogRevision(revision => revision + 1)}
+                      onKeep={id => resolve(item, { action: "keep_both", scope_project_id: id })} />
+                  </>}
+                </div>
+              )}
               <details className="mt-2">
                 <summary className="flex min-h-11 cursor-pointer items-center text-xs text-text-tertiary">Details</summary>
                 <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 rounded-small bg-surface-subtle p-3 font-mono text-[11px] text-text-secondary">
