@@ -1,5 +1,10 @@
 import importlib.util
 import json
+import os
+import subprocess
+import sys
+
+import pytest
 from pathlib import Path
 
 from personal_ai_os.config import (
@@ -132,3 +137,40 @@ def test_backup_and_restore_preserve_the_canonical_database_path(tmp_path: Path)
     assert (restored_dir / CANONICAL_DATABASE_FILENAME).is_file()
     assert report["database"]["status"] == "ok"
     assert report["database"]["migration_version"] == max(version for version, _ in MIGRATIONS)
+
+
+@pytest.mark.parametrize(
+    ("layout", "exists", "writable"),
+    [("existing", True, True), ("one-missing", False, True),
+     ("nested-missing", False, True), ("file-parent", False, False)],
+)
+def test_doctor_cli_reports_uncreated_data_path_without_creating_it(
+    tmp_path: Path, layout: str, exists: bool, writable: bool
+) -> None:
+    base = tmp_path / "fictional-local-name"
+    base.mkdir()
+    if layout == "existing":
+        target = base
+    elif layout == "one-missing":
+        target = base / "data"
+    elif layout == "nested-missing":
+        target = base / "absent" / "another-level" / "data"
+    else:
+        (base / "not-a-directory").write_text("fixture", encoding="utf-8")
+        target = base / "not-a-directory" / "data"
+
+    before = set(tmp_path.rglob("*"))
+    command = Path(__file__).resolve().parents[3] / "scripts" / "doctor.py"
+    result = subprocess.run(
+        [sys.executable, "-S", str(command), "--data-dir", str(target), "--json"],
+        capture_output=True, text=True,
+        env={key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "PATH") if key in os.environ},
+    )
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert "fictional-local-name" not in result.stdout + result.stderr
+    assert report["data_directory"]["exists"] is exists
+    assert report["data_directory"]["writable"] is writable
+    assert isinstance(report["data_directory"]["free_bytes"], int)
+    assert report["database"]["status"] == "missing"
+    assert set(tmp_path.rglob("*")) == before
