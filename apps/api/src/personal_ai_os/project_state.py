@@ -511,18 +511,16 @@ class ProjectStateService:
         if len(encoded) <= MAX_CONTEXT_CHARS:
             return encoded
 
-        payload["truncated"] = True
-        while payload["experiences"] and len(json.dumps(payload, ensure_ascii=False)) > MAX_CONTEXT_CHARS:
-            payload["experiences"].pop()
-        while payload["states"] and len(json.dumps(payload, ensure_ascii=False)) > MAX_CONTEXT_CHARS:
-            payload["states"].pop()
-        encoded = json.dumps(payload, ensure_ascii=False)
-        if len(encoded) > MAX_CONTEXT_CHARS:
-            payload = {
-                "project_id": project_id,
-                "states": [],
-                "experiences": [],
-                "truncated": True,
-            }
-            encoded = json.dumps(payload, ensure_ascii=False)
-        return encoded
+        # Keep whole records in the original priority order: state first, then
+        # newest experience first. One large record must not hide later records
+        # that still fit. Count JSON escaping and the default ", " item separator.
+        bounded = ProjectStateSnapshot(project_id, [], [], truncated=True).as_context()
+        remaining = MAX_CONTEXT_CHARS - len(json.dumps(bounded, ensure_ascii=False))
+        for name in ("states", "experiences"):
+            selected = bounded[name]
+            for item in payload[name]:
+                size = len(json.dumps(item, ensure_ascii=False)) + (2 if selected else 0)
+                if size <= remaining:
+                    selected.append(item)
+                    remaining -= size
+        return json.dumps(bounded, ensure_ascii=False)
