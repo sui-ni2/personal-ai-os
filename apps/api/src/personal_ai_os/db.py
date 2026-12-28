@@ -584,8 +584,11 @@ class Database:
             values["provenance"] = {"source": values.get("source", "user")}
         if not values.get("conflict_key"):
             values["conflict_key"] = self._memory_conflict_key(values)
-        if values.get("conflict_key"):
-            with self.connect() as connection:
+        with self.connect() as connection:
+            if values.get("conflict_key"):
+                # Serialize the lookup and insert across writers. Otherwise two
+                # saves can both see no active memory for the same subject.
+                connection.execute("BEGIN IMMEDIATE")
                 conflict = connection.execute(
                     "SELECT * FROM memories WHERE tenant_id = ? AND type = ? AND project_id IS ? AND conflict_key = ? "
                     "AND status = ? LIMIT 1",
@@ -597,12 +600,11 @@ class Database:
                         MemoryStatus.ACTIVE.value,
                     ),
                 ).fetchone()
-            if conflict:
-                if conflict["text"] == values["text"]:
-                    return self._memory_from_row(conflict)
-                values["status"] = MemoryStatus.CONFLICT_REVIEW_REQUIRED
-        record = MemoryRecord(id=str(uuid4()), created_at=now, updated_at=now, **values)
-        with self.connect() as connection:
+                if conflict:
+                    if conflict["text"] == values["text"]:
+                        return self._memory_from_row(conflict)
+                    values["status"] = MemoryStatus.CONFLICT_REVIEW_REQUIRED
+            record = MemoryRecord(id=str(uuid4()), created_at=now, updated_at=now, **values)
             connection.execute(
                 "INSERT INTO memories(id, type, text, source, confidence, valid_from, status, "
                 "project_id, created_at, updated_at, tenant_id, provenance_json, source_reference, conflict_key, last_used_at, why_used) "
