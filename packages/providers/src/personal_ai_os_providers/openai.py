@@ -252,12 +252,13 @@ class OpenAIAdapter:
                             delta = choice.get("delta", {})
                             if not isinstance(delta, dict):
                                 raise ValueError("invalid stream delta")
-                            content = delta.get("content")
-                            if content is not None and not isinstance(content, str):
-                                raise ValueError("invalid stream content")
-                            if content:
-                                emitted = True
-                                yield content
+                            for field in ("content", "refusal"):
+                                content = delta.get(field)
+                                if content is not None and not isinstance(content, str):
+                                    raise ValueError("invalid stream content")
+                                if content:
+                                    emitted = True
+                                    yield content
                 if not completed:
                     raise ProviderStreamInterrupted(
                         f"{self.provider_name} stream ended before completion",
