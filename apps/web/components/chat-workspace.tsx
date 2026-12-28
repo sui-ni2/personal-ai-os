@@ -90,6 +90,10 @@ export function ChatWorkspace() {
   const sendInFlight = useRef(false);
   const [loadingConversation, setLoadingConversation] = useState(false);
   const conversationLoad = useRef(0);
+  const [creatingConversation, setCreatingConversation] = useState(false);
+  // undefined = confirmed; null = a new conversation was not acknowledged.
+  const [unavailableConversation, setUnavailableConversation] = useState<string | null>();
+  const destinationUnconfirmed = loadingConversation || creatingConversation || unavailableConversation !== undefined;
   const [apiError, setApiError] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyRefreshError, setHistoryRefreshError] = useState(false);
@@ -329,6 +333,7 @@ export function ChatWorkspace() {
     const isCurrent = () => load === conversationLoad.current &&
       (!restore || (!restore.cancelled() && window.localStorage.getItem(ACTIVE_CONVERSATION_KEY) === restore.savedId));
     setLoadingConversation(true);
+    setUnavailableConversation(undefined);
     try {
       const detail = await apiJson<ConversationDetail>(`/api/conversations/${id}`);
       if (!isCurrent()) return;
@@ -342,11 +347,15 @@ export function ChatWorkspace() {
       else setHistoryOpen(false);
       window.localStorage.setItem(ACTIVE_CONVERSATION_KEY, detail.conversation.id);
     } catch (error) {
-      if (!restore) throw error;
+      if (!isCurrent()) return;
       // A reload can cancel fetch while the saved conversation is still valid.
       if (error instanceof ApiResponseError && (error.status === 404 || error.status === 410) &&
-          id === restore.savedId && isCurrent()) {
+          id === restore?.savedId) {
         window.localStorage.removeItem(ACTIVE_CONVERSATION_KEY);
+      } else {
+        // Don't silently send a follow-up to the previous or default project.
+        setUnavailableConversation(id);
+        if (historyOpen) closeHistory();
       }
     } finally {
       if (load === conversationLoad.current && !restore?.cancelled()) setLoadingConversation(false);
@@ -354,22 +363,33 @@ export function ChatWorkspace() {
   }
 
   async function createConversation() {
-    if (!model || running) return undefined;
+    if (!model || running || creatingConversation) return undefined;
     conversationLoad.current++;
     setLoadingConversation(false);
-    const created = await apiJson<Conversation>("/api/conversations", { method: "POST", body: JSON.stringify({ provider, model, project_id: project, title: "New conversation" }) });
-    setConversationId(created.id);
-    setMessages([]);
-    setTrace([]);
-    window.localStorage.setItem(ACTIVE_CONVERSATION_KEY, created.id);
-    await loadConversations();
-    return created.id;
+    setCreatingConversation(true);
+    setUnavailableConversation(undefined);
+    try {
+      const created = await apiJson<Conversation>("/api/conversations", { method: "POST", body: JSON.stringify({ provider, model, project_id: project, title: "New conversation" }) });
+      setConversationId(created.id);
+      setMessages([]);
+      setTrace([]);
+      setUnavailableConversation(undefined);
+      window.localStorage.setItem(ACTIVE_CONVERSATION_KEY, created.id);
+      await loadConversations();
+      return created.id;
+    } catch {
+      // A lost acknowledgement does not prove the server failed to create it.
+      setUnavailableConversation(null);
+      return undefined;
+    } finally {
+      setCreatingConversation(false);
+    }
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     const content = input.trim();
-    if (!content || !model || sendInFlight.current) return;
+    if (!content || !model || sendInFlight.current || destinationUnconfirmed) return;
     // One user send includes the async scope preview, confirmation and stream.
     // Acquire before the first await, not after the server returns the preview.
     sendInFlight.current = true;
@@ -520,6 +540,7 @@ export function ChatWorkspace() {
   }
 
   async function startLive() {
+    if (destinationUnconfirmed) return;
     if (!realtime?.configured) {
       setLiveState("error");
       setLiveMessage("GPT Live is not configured. Add a server-side Realtime credential, then try again.");
@@ -545,6 +566,7 @@ export function ChatWorkspace() {
     savedLiveItemsRef.current.clear();
     try {
       const activeId = conversationId || await createConversation();
+      if (!activeId) throw new Error("No confirmed conversation");
       const pc = new RTCPeerConnection();
       peerRef.current = pc;
       const audio = document.createElement("audio");
@@ -741,12 +763,12 @@ export function ChatWorkspace() {
         <select className="field min-w-0 flex-1" value={projectFilter} onChange={(event) => changeHistoryFilter(event.target.value)} aria-label="Filter conversations by project">
           <option value="all">All projects</option>{projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
-        <button className="icon-button border border-line" onClick={() => void createConversation().then(() => { if (historyOpen) closeHistory(); })} disabled={!model || running} aria-label="New conversation"><Plus aria-hidden size={18} /></button>
+        <button className="icon-button border border-line" onClick={() => void createConversation().then(() => { if (historyOpen) closeHistory(); })} disabled={!model || running || creatingConversation} aria-label="New conversation"><Plus aria-hidden size={18} /></button>
       </div>
       {historyRefreshError && <p role="status" className="px-3 text-xs text-warning">Conversation history could not refresh. <button type="button" className="button-quiet px-1 text-xs" onClick={() => void loadConversations()}>Retry history</button></p>}
       <div className="scrollbar-subtle max-h-[calc(100vh-180px)] space-y-1.5 overflow-y-auto pr-1">
         {conversations.length === 0 && !historyRefreshError && <p className="rounded-control bg-surface-subtle/55 px-3 py-4 text-sm leading-6 text-text-secondary">{historyLoading ? "Loading conversation history…" : "No conversations yet."}</p>}
-        {conversations.map((item) => <button key={item.id} className={`min-h-11 w-full rounded-control px-3 py-3 text-left ${item.id === conversationId ? "bg-accent-soft" : "hover:bg-surface-subtle"}`} onClick={() => void openConversation(item.id)} disabled={running || loadingConversation} aria-current={item.id === conversationId ? "true" : undefined}><span className="block truncate text-sm font-medium">{item.title}</span><span className="mt-1 block truncate text-xs text-text-tertiary">{projectNameById.get(item.project_id ?? "general") ?? item.project_id ?? "General"} · {new Date(item.updated_at).toLocaleDateString()}</span></button>)}
+        {conversations.map((item) => <button key={item.id} className={`min-h-11 w-full rounded-control px-3 py-3 text-left ${item.id === conversationId ? "bg-accent-soft" : "hover:bg-surface-subtle"}`} onClick={() => void openConversation(item.id)} disabled={running || loadingConversation || creatingConversation} aria-current={item.id === conversationId ? "true" : undefined}><span className="block truncate text-sm font-medium">{item.title}</span><span className="mt-1 block truncate text-xs text-text-tertiary">{projectNameById.get(item.project_id ?? "general") ?? item.project_id ?? "General"} · {new Date(item.updated_at).toLocaleDateString()}</span></button>)}
       </div>
     </div>
   );
@@ -765,13 +787,16 @@ export function ChatWorkspace() {
         </header>
 
         <div className="grid min-h-[104px] grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] items-center gap-2 border-b border-line px-3 py-2 sm:flex sm:flex-wrap sm:min-h-[52px] sm:gap-1 sm:py-1.5">
-          <label className="min-w-0 sm:shrink-0"><span className="sr-only">Project context</span><select className="min-h-11 w-full rounded-full border border-line bg-surface-subtle px-3 text-xs font-medium text-text-primary sm:w-auto sm:max-w-[clamp(9rem,18vw,15rem)]" title={projectNameById.get(project)} value={project} disabled={Boolean(conversationId) || running} onChange={(event) => setProject(event.target.value)}>{projects.length === 0 ? <option value="general">General</option> : projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          <label className="min-w-0 sm:shrink-0"><span className="sr-only">Project context</span><select className="min-h-11 w-full rounded-full border border-line bg-surface-subtle px-3 text-xs font-medium text-text-primary sm:w-auto sm:max-w-[clamp(9rem,18vw,15rem)]" title={projectNameById.get(project)} value={project} disabled={Boolean(conversationId) || running || destinationUnconfirmed} onChange={(event) => setProject(event.target.value)}>{projects.length === 0 ? <option value="general">General</option> : projects.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <div className="min-w-0 [&>div>button]:w-full sm:shrink-0 sm:scale-[0.92] sm:origin-left"><ModelSelector providers={providers} provider={provider} model={model} onChange={(nextProvider, nextModel) => { setProvider(nextProvider); setModel(nextModel); }} /></div>
           <div className="col-span-2 grid grid-cols-2 rounded-full bg-surface-subtle p-1 sm:ml-auto sm:flex sm:shrink-0" role="group" aria-label="Conversation mode">
             <button onClick={() => changeMode("text")} className={`flex min-h-11 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium ${mode === "text" ? "bg-surface-elevated shadow-soft" : "text-text-secondary"}`} aria-pressed={mode === "text"}><MessageCircle aria-hidden size={14} />Text</button>
             <button onClick={() => changeMode("live")} className={`flex min-h-11 items-center justify-center gap-1.5 rounded-full px-3 text-xs font-medium ${mode === "live" ? "bg-surface-elevated shadow-soft" : "text-text-secondary"}`} aria-pressed={mode === "live"}><Mic2 aria-hidden size={14} />Live</button>
           </div>
         </div>
+
+        {unavailableConversation === null && <p role="alert" className="border-b border-warning/20 px-4 py-2 text-xs text-text-secondary">The new conversation could not be confirmed. Check conversation history before retrying. Your draft has not been sent.</p>}
+        {unavailableConversation && <p role="alert" className="border-b border-warning/20 px-4 py-2 text-xs text-text-secondary">The selected conversation could not be opened. Your draft has not been sent. <button type="button" className="font-medium underline" onClick={() => void openConversation(unavailableConversation)}>Retry opening conversation</button> or choose another conversation from history.</p>}
 
         {recoveryNotice ? <p className="border-b border-warning/20 bg-warning/10 px-4 py-2 text-xs leading-5 text-text-secondary">{recoveryNotice} <Link href="/projects" className="font-medium underline underline-offset-2">Open Projects</Link></p> : null}
 
@@ -827,7 +852,7 @@ export function ChatWorkspace() {
               {providers.length > 0 && !providerReady && <div className="mx-auto mb-2 flex max-w-[780px] items-center justify-between gap-3 rounded-control bg-warning/10 px-3 py-2 text-xs text-warning"><span>{selectedProvider?.id === "anthropic" ? "Anthropic" : selectedProvider?.id === "grok" ? "Grok" : selectedProvider?.id === "ollama" ? "Ollama" : selectedProvider?.id === "compatible" ? "Compatible Gateway" : "OpenAI"} needs a server-side credential before messages can be sent.</span><Link href="/settings#models-settings" className="shrink-0 font-medium underline underline-offset-2">Open Settings</Link></div>}
               <div className="mx-auto max-w-[780px] rounded-[22px] border border-line-strong bg-surface-elevated p-2 shadow-composer focus-within:border-accent">
                 <textarea className="scrollbar-subtle max-h-40 min-h-[48px] w-full resize-none bg-transparent px-2 py-2 text-[15px] leading-6 outline-none placeholder:text-placeholder" placeholder="Ask anything…" aria-label="Message" value={input} rows={1} onChange={(event) => setInput(event.target.value)} />
-                <div className="flex items-center gap-1"><button type="button" className="icon-button" disabled title="Attachments are planned" aria-label="Attach a file (planned)"><Paperclip aria-hidden size={18} /></button>{experienceMode === "advanced" && <button type="button" className={`icon-button ${useMcp ? "bg-accent-soft text-accent" : ""}`} onClick={() => setUseMcp((current) => !current)} aria-pressed={useMcp} aria-label="Use an advanced tool"><Wrench aria-hidden size={18} /></button>}<button className="button-primary ml-auto size-11 min-h-11 px-0" aria-label={running ? "Sending message" : "Send message"} disabled={!input.trim() || !model || !providerReady || running || (useMcp && !toolName)}><Send aria-hidden size={17} /></button></div>
+                <div className="flex items-center gap-1"><button type="button" className="icon-button" disabled title="Attachments are planned" aria-label="Attach a file (planned)"><Paperclip aria-hidden size={18} /></button>{experienceMode === "advanced" && <button type="button" className={`icon-button ${useMcp ? "bg-accent-soft text-accent" : ""}`} onClick={() => setUseMcp((current) => !current)} aria-pressed={useMcp} aria-label="Use an advanced tool"><Wrench aria-hidden size={18} /></button>}<button className="button-primary ml-auto size-11 min-h-11 px-0" aria-label={running ? "Sending message" : "Send message"} disabled={!input.trim() || !model || !providerReady || running || destinationUnconfirmed || (useMcp && !toolName)}><Send aria-hidden size={17} /></button></div>
               </div>
             </form>
           </>
@@ -841,7 +866,7 @@ export function ChatWorkspace() {
             {livePlaybackBlocked && <button type="button" className="button-secondary mt-4" onClick={() => void resumeLiveAudio()}>Resume audio</button>}
             <p className="mt-4 text-xs text-text-tertiary">{realtime?.model || "Realtime model"} · WebRTC · {project}</p>
             <p className="mt-2 max-w-md text-[11px] leading-5 text-text-tertiary">Completed Live transcripts stay in this conversation and can create its short title. They are not added to Memory automatically.</p>
-            {liveState === "listening" || liveState === "connecting" ? <button onClick={() => stopLive()} className="mt-8 inline-flex size-16 items-center justify-center rounded-full bg-ink text-ink-foreground shadow-composer transition-colors hover:bg-ink-hover" aria-label="End live conversation"><Square aria-hidden size={21} fill="currentColor" /></button> : realtime && !realtime.configured ? <Link href="/settings#mobile-settings" className="mt-8 inline-flex min-h-14 items-center justify-center gap-2 rounded-full bg-ink px-7 text-sm font-medium text-ink-foreground shadow-composer transition-colors hover:bg-ink-hover"><Wrench aria-hidden size={18} />Configure GPT Live</Link> : <button onClick={() => void startLive()} className="mt-8 inline-flex min-h-14 items-center justify-center gap-2 rounded-full bg-ink px-7 text-sm font-medium text-ink-foreground shadow-composer transition-colors hover:bg-ink-hover" disabled={!realtime}><Mic2 aria-hidden size={18} />{realtime ? "Start GPT Live" : "Checking GPT Live…"}</button>}
+            {liveState === "listening" || liveState === "connecting" ? <button onClick={() => stopLive()} className="mt-8 inline-flex size-16 items-center justify-center rounded-full bg-ink text-ink-foreground shadow-composer transition-colors hover:bg-ink-hover" aria-label="End live conversation"><Square aria-hidden size={21} fill="currentColor" /></button> : realtime && !realtime.configured ? <Link href="/settings#mobile-settings" className="mt-8 inline-flex min-h-14 items-center justify-center gap-2 rounded-full bg-ink px-7 text-sm font-medium text-ink-foreground shadow-composer transition-colors hover:bg-ink-hover"><Wrench aria-hidden size={18} />Configure GPT Live</Link> : <button onClick={() => void startLive()} className="mt-8 inline-flex min-h-14 items-center justify-center gap-2 rounded-full bg-ink px-7 text-sm font-medium text-ink-foreground shadow-composer transition-colors hover:bg-ink-hover" disabled={!realtime || destinationUnconfirmed}><Mic2 aria-hidden size={18} />{realtime ? "Start GPT Live" : "Checking GPT Live…"}</button>}
           </div>
         )}
       </section>
