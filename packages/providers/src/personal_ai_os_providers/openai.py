@@ -99,8 +99,7 @@ class OpenAIAdapter:
             choice = item["choices"][0]
             if not isinstance(choice, dict):
                 raise TypeError
-            if choice.get("finish_reason") == "length":
-                raise self._incomplete_response_error()
+            self._check_finish_reason(choice.get("finish_reason"))
             call = choice["message"]["tool_calls"][0]
             raw_arguments = call["function"]["arguments"]
             arguments = json.loads(raw_arguments) if isinstance(raw_arguments, str) else raw_arguments
@@ -249,8 +248,7 @@ class OpenAIAdapter:
                             choice = choices[0]
                             if not isinstance(choice, dict):
                                 raise ValueError("invalid stream choice")
-                            if choice.get("finish_reason") == "length":
-                                raise self._incomplete_response_error()
+                            self._check_finish_reason(choice.get("finish_reason"))
                             delta = choice.get("delta", {})
                             if not isinstance(delta, dict):
                                 raise ValueError("invalid stream delta")
@@ -288,12 +286,19 @@ class OpenAIAdapter:
                     ) from exc
             await retry_pause(attempt, self._retry_base_seconds)
 
-    def _incomplete_response_error(self) -> ProviderError:
-        return ProviderError(
-            f"{self.provider_name} returned an incomplete response (token limit)",
-            code="response_incomplete",
-            retryable=False,
-        )
+    def _check_finish_reason(self, reason: object) -> None:
+        if reason == "length":
+            raise ProviderError(
+                f"{self.provider_name} returned an incomplete response (token limit)",
+                code="response_incomplete",
+                retryable=False,
+            )
+        if reason == "content_filter":
+            raise ProviderError(
+                f"{self.provider_name} filtered the response",
+                code="content_filtered",
+                retryable=False,
+            )
 
     def _validate(self, model: str) -> None:
         if not self._api_key:
