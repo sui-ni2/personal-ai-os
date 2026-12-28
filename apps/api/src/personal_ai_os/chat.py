@@ -229,15 +229,9 @@ async def stream_chat(
             provider=request.provider,
             model=request.model,
             project_id=request.project_id,
-            title=conversation_title(request.content),
+            title="New conversation",
         )
     else:
-        if conversation.title == "New conversation" and not runtime.database.list_messages(
-            conversation.id
-        ):
-            runtime.database.update_conversation_title(
-                conversation.id, conversation_title(request.content)
-            )
         runtime.database.update_conversation_route(
             conversation.id, request.provider, request.model
         )
@@ -251,7 +245,10 @@ async def stream_chat(
         model=request.model,
     )
     governance.attach_budget_reservation(budget_reservation_id, execution_id)
-    runtime.database.add_message(conversation.id, MessageRole.USER, request.content)
+    runtime.database.add_message(
+        conversation.id, MessageRole.USER, request.content,
+        first_user_title=conversation_title(request.content) if conversation.title == "New conversation" else None,
+    )
     tool_refs: list[str] = []
 
     try:

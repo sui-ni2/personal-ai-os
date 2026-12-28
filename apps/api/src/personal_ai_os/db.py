@@ -507,13 +507,6 @@ class Database:
             rows = connection.execute(query, params).fetchall()
         return [Conversation(**dict(row)) for row in rows]
 
-    def update_conversation_title(self, conversation_id: str, title: str) -> None:
-        with self.connect() as connection:
-            connection.execute(
-                "UPDATE conversations SET title = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
-                (title[:120], _now(), conversation_id, self.tenant_id),
-            )
-
     def update_conversation_route(self, conversation_id: str, provider: str, model: str) -> None:
         with self.connect() as connection:
             connection.execute(
@@ -528,6 +521,8 @@ class Database:
         role: MessageRole,
         content: str,
         tool_refs: list[str] | None = None,
+        *,
+        first_user_title: str | None = None,
     ) -> Message:
         if self.get_conversation(conversation_id) is None:
             raise KeyError("Conversation not found in current tenant")
@@ -539,6 +534,15 @@ class Database:
             tool_refs=tool_refs or [],
         )
         with self.connect() as connection:
+            if role == MessageRole.USER and first_user_title is not None:
+                # A Live assistant transcript may arrive before the user's transcript.
+                # Name the first stored user turn in the same write transaction as its message.
+                connection.execute(
+                    "UPDATE conversations SET title = ? WHERE id = ? AND tenant_id = ? "
+                    "AND title = 'New conversation' AND NOT EXISTS ("
+                    "SELECT 1 FROM messages WHERE conversation_id = conversations.id AND role = 'user')",
+                    (first_user_title[:120], conversation_id, self.tenant_id),
+                )
             connection.execute(
                 "INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?)",
                 (
