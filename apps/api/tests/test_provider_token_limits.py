@@ -111,3 +111,50 @@ def test_chat_and_connection_check_token_limit(client, runtime, monkeypatch, pro
         assert conn.execute("SELECT status FROM budget_reservations").fetchone()[0] == ("committed" if success else "released")
     assert client.post(f"/api/providers/{provider}/check").json()["status"] == ("connected" if success else "error")
     assert len(requests) == 2
+
+
+@pytest.mark.parametrize("provider", ["openai", "compatible"])
+@pytest.mark.parametrize("partial", [False, True])
+def test_filtered_chat_does_not_commit_or_fall_back(client, runtime, monkeypatch, provider, partial):
+    requests = []
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, text=frames(provider, "content_filter", partial))
+
+    monkeypatch.setitem(runtime.providers._providers, provider, adapter_for(provider, respond))
+    runtime.database.set_setting("routing_policy", "FALLBACK_ALLOWED")
+    runtime.database.set_setting("fallback_provider", "anthropic")
+    runtime.database.set_setting("fallback_model", "anthropic-test")
+    result = client.post("/api/chat/stream", json={
+        "provider": provider, "model": f"{provider}-test", "project_id": "general",
+        "content": "A synthetic example", "allow_fallback": True,
+    })
+    assert result.status_code == 200
+    events = [json.loads(line[6:]) for line in result.text.splitlines() if line.startswith("data: ")]
+    assert events[-1]["status"] == "failed"
+    errors = [e["payload"] for e in events if e["type"] == "error"]
+    assert [(e["code"], e["retryable"]) for e in errors] == [("content_filtered", False)]
+    assert not any(e["type"] == "routing" for e in events)
+    cid = events[-1]["payload"]["conversation_id"]
+    assert [m["role"] for m in client.get(f"/api/conversations/{cid}/messages").json()["items"]] == ["user"]
+    assert client.post(f"/api/providers/{provider}/check").json()["status"] == "error"
+    assert len(requests) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["openai", "compatible"])
+async def test_explicitly_filtered_tool_choice_is_not_actionable(provider):
+    async def respond(request):
+        return httpx.Response(200, json={"choices": [{
+            "finish_reason": "content_filter",
+            "message": {"tool_calls": [{"id": "synthetic", "function": {
+                "name": "system_echo", "arguments": "{}",
+            }}]},
+        }]})
+    adapter = adapter_for(provider, respond)
+    message = [Message(id="m", conversation_id="c", role=MessageRole.USER, content="test")]
+    with pytest.raises(ProviderError) as error:
+        await adapter.request_tool(message, f"{provider}-test", ProviderTool("system.echo", "echo", {"type": "object"}))
+    assert error.value.code == "content_filtered"
+    assert not error.value.retryable
