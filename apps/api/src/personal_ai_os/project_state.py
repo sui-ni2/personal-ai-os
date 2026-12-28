@@ -493,16 +493,22 @@ class ProjectStateService:
         return [dict(row) for row in rows]
 
     def snapshot(self, project_id: str) -> ProjectStateSnapshot:
-        states = self.list_state(project_id)
-        experiences = self.list_experience(project_id)
+        # A handoff to chat must describe one database instant. Limit rows in
+        # SQLite instead of loading all historical entries on every message.
+        limit = MAX_CONTEXT_RECORDS
+        with self._connect(project_id) as connection:
+            connection.execute("BEGIN")
+            states = connection.execute(
+                "SELECT * FROM current_state ORDER BY namespace, key LIMIT ?", (limit + 1,)
+            ).fetchall()
+            experiences = connection.execute(
+                "SELECT * FROM experiences ORDER BY created_at DESC LIMIT ?", (limit + 1,)
+            ).fetchall()
         return ProjectStateSnapshot(
             project_id=project_id,
-            states=states[:MAX_CONTEXT_RECORDS],
-            experiences=experiences[:MAX_CONTEXT_RECORDS],
-            truncated=(
-                len(states) > MAX_CONTEXT_RECORDS
-                or len(experiences) > MAX_CONTEXT_RECORDS
-            ),
+            states=[self._state_from_row(row) for row in states[:limit]],
+            experiences=[dict(row) for row in experiences[:limit]],
+            truncated=len(states) > limit or len(experiences) > limit,
         )
 
     def context_json(self, project_id: str) -> str:
