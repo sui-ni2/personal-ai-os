@@ -7,6 +7,7 @@ from threading import Barrier, Event
 import pytest
 from fastapi.testclient import TestClient
 
+from personal_ai_os.project_recovery import ProjectRecoveryService
 from personal_ai_os.project_state import ProjectStateService
 from personal_ai_os.project_workflow import ProjectWorkflowService
 
@@ -165,3 +166,43 @@ def test_simultaneous_unversioned_saves_retain_both_values_in_order(
     history = client.get(f"{STATE}/history").json()["items"]
     assert [h["version"] for h in history] == [1]
     assert {latest["value"]["text"], history[0]["value"]["text"]} == set(WINDOWS)
+
+
+@pytest.mark.parametrize("actions", [("checkpoint", "checkpoint"), ("close", "close"), ("checkpoint", "close")])
+def test_simultaneous_recovery_writes_accept_only_one_action(client, monkeypatch, actions):
+    # A window must not report it saved a checkpoint that another just closed.
+    recovery = f"{PROJECT}/recovery"
+    assert client.put(
+        f"{STATE}/records",
+        json={"namespace": "notes", "key": "original", "value": {"keep": True}, "source": "setup"},
+    ).status_code == 200
+    # Initialize continuity storage before the two writes.
+    assert client.get(f"{PROJECT}/workflows").status_code == 200
+    started = client.post(f"{recovery}/sessions")
+    assert started.status_code == 201
+    session = started.json()
+    session_id, version = session["session_id"], session["recovery_version"]
+    window_action = dict(zip(WINDOWS, actions))
+    responses = concurrent_saves(
+        monkeypatch,
+        ProjectRecoveryService,
+        lambda window: client.post(
+            f"{recovery}/sessions/{session_id}/{window_action[window]}",
+            json={"expected_version": version},
+        ),
+    )
+    receipts = [
+        item for item in client.get("/api/repository/timeline?project_id=general").json()["items"]
+        if item["details"].get("session_id") == session_id
+        and item["details"].get("version") == version + 1
+    ]
+    assert (sorted(r.status_code for r in responses), len(receipts)) == ([200, 409], 1)
+    winner = next(action for action, response in zip(actions, responses) if response.status_code == 200)
+    assert receipts[0]["event_type"] == {
+        "checkpoint": "project_recovery.checkpointed", "close": "project_recovery.session_closed",
+    }[winner]
+    observed = client.get(recovery).json()
+    assert observed["status"] == ("recovery_available" if winner == "checkpoint" else "clean")
+    if winner == "checkpoint":
+        assert observed["recovery_version"] == version + 1
+    assert client.get(STATE).json()["states"][0]["value"] == {"keep": True}
