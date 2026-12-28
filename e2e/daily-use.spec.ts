@@ -396,7 +396,7 @@ test("Studio Hub, multi-thread DM creation, zero-select config sheet, and messag
   await promptInput.fill(topic);
   await page.getByRole("button", { name: "发送消息" }).click();
 
-  await expect(page.getByText(topic)).toBeVisible();
+  await expect(page.getByLabel("你的消息", { exact: true }).getByText(topic, { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "复制" }).first()).toBeVisible({ timeout: 15_000 });
   const dmAxe = await new AxeBuilder({ page }).include("main").analyze();
   expect(dmAxe.violations).toEqual([]);
