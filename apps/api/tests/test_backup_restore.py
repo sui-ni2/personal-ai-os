@@ -122,3 +122,75 @@ def test_backup_skips_linked_files_and_directories_and_uses_posix_names(tmp_path
     archive = _script_module("backup").build_backup(data, tmp_path / "backups")
     with zipfile.ZipFile(archive) as bundle:
         assert set(bundle.namelist()) == {"manifest.json", "data/", "data/nested/keep.txt"}
+
+
+@pytest.mark.parametrize("unreadable", ["root", "media"])
+def test_unreadable_source_fails_closed_and_prior_backup_remains_restorable(
+    runtime, client, tmp_path_factory, monkeypatch, unreadable
+):
+    import errno
+    import os
+
+    from personal_ai_os.studio_v2_db import StudioV2Database
+    from personal_ai_os.studio_v2_service import StudioV2Service
+    from test_studio_v2_persistence import PNG_SAMPLE
+
+    backup = _script_module("backup")
+    restore = _script_module("restore")
+    uploaded = client.post("/api/v2/studio/media", content=PNG_SAMPLE, headers={"Content-Type": "image/png"})
+    assert uploaded.status_code == 201
+    media = uploaded.json()
+    assert client.get(media["url"]).content == PNG_SAMPLE
+    data = runtime.settings.data_dir
+    workspace = tmp_path_factory.mktemp("backup-output")
+    output = workspace / "backups"
+    prior = backup.build_backup(data, output)
+    prior_bytes = prior.read_bytes()
+    inaccessible = data if unreadable == "root" else data / "studio_v2" / "media"
+    scandir = os.scandir
+
+    def fail_just_this_directory(path):
+        if isinstance(path, (str, os.PathLike)) and Path(path) == inaccessible:
+            raise PermissionError(errno.EACCES, "simulated unreadable directory", str(path))
+        return scandir(path)
+
+    # Mock a single filesystem boundary; all other reads, ZIP I/O and SQLite snapshots are real.
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "scandir", fail_just_this_directory)
+        with pytest.raises(PermissionError, match="source directory") as error:
+            backup.build_backup(data, output)
+        assert str(inaccessible) not in str(error.value)
+
+    assert list(output.iterdir()) == [prior]
+    assert prior.read_bytes() == prior_bytes
+    restored = workspace / "restored"
+    assert restore.restore(prior, restored) is None
+    db = StudioV2Database(restored / "studio_v2.db")
+    with db.connect() as conn:
+        assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+    svc = StudioV2Service(db, data_dir=restored)
+    assert svc.get_media_file(media["id"]) == ("image/png", PNG_SAMPLE)
+
+
+def test_unreadable_ordinary_file_does_not_publish_or_disclose_its_path(tmp_path, monkeypatch):
+    import errno
+    import shutil
+
+    backup = _script_module("backup")
+    data = tmp_path / "data"
+    data.mkdir()
+    source = data / "private-fixture.txt"
+    source.write_text("synthetic", encoding="utf-8")
+    output = tmp_path / "backups"
+
+    def deny_copy(src, dest):
+        assert src == source
+        raise PermissionError(errno.EACCES, "fixture filesystem denial", str(src))
+
+    monkeypatch.setattr(shutil, "copy2", deny_copy)
+    with pytest.raises(PermissionError) as error:
+        backup.build_backup(data, output)
+    assert str(source) not in str(error.value)
+    assert not list(output.iterdir())
+    assert source.read_text(encoding="utf-8") == "synthetic"
