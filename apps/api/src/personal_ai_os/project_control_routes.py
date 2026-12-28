@@ -50,18 +50,14 @@ def project_control_center(project_id: str, request: Request) -> dict[str, objec
         item.model_dump(mode="json") for item in project_artifacts if item.kind == "file"
     ][:20]
     conversations = runtime.database.list_conversations(project_id=project_id)
-    latest_conversation = conversations[0].id if conversations else None
-    latest_execution = (
-        GovernanceService(runtime.database).list_execution_runs(latest_conversation)[0]
-        if latest_conversation and GovernanceService(runtime.database).list_execution_runs(latest_conversation)
-        else None
-    )
+    governance = GovernanceService(runtime.database)
+    latest_execution = governance.latest_project_execution(project_id)
     recovery = ProjectRecoveryService(
         runtime.database,
         data_dir=runtime.settings.data_dir,
         tenant_id=runtime.settings.tenant_id,
     ).inspect(project_id)
-    memories = GovernanceService(runtime.database).reviewed_memories(project_id)
+    memories = governance.reviewed_memories(project_id)
     return {
         "project": project,
         "state": groups,
