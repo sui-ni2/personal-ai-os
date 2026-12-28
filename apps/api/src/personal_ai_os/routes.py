@@ -718,8 +718,7 @@ async def discover_mcp_connector(connector_id: str, request: Request) -> dict[st
 @router.get("/settings")
 def get_settings(request: Request) -> dict[str, object]:
     runtime = runtime_from(request)
-    default_provider = runtime.database.get_setting("default_provider") or runtime.settings.default_provider
-    default_model = runtime.database.get_setting("default_model") or runtime.settings.default_model
+    default_provider, default_model = runtime.default_model_route()
     return {
         "default_provider": default_provider,
         "default_model": default_model,
@@ -739,8 +738,7 @@ def get_settings(request: Request) -> dict[str, object]:
 @router.patch("/settings")
 def update_settings(payload: SettingsUpdate, request: Request) -> dict[str, object]:
     runtime = runtime_from(request)
-    current_provider = runtime.database.get_setting("default_provider") or runtime.settings.default_provider
-    current_model = runtime.database.get_setting("default_model") or runtime.settings.default_model
+    current_provider, current_model = runtime.default_model_route()
     provider_id = payload.default_provider or current_provider
     try:
         provider = runtime.providers.get(provider_id)
@@ -759,8 +757,7 @@ def update_settings(payload: SettingsUpdate, request: Request) -> dict[str, obje
         model_id = current_model
     if model_id not in provider.models:
         raise HTTPException(status_code=400, detail="Model is not allowlisted for provider")
-    runtime.database.set_setting("default_provider", provider_id)
-    runtime.database.set_setting("default_model", model_id)
+    runtime.database.set_settings({"default_provider": provider_id, "default_model": model_id})
     runtime.database.add_repository_event(
         event_type="settings.updated",
         summary="Updated default AI service settings",

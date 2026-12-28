@@ -397,8 +397,7 @@ class StudioOrchestrationEngine:
         elif not any(item.get("configured") for item in runtime.providers.describe()):
             return None, None
         else:
-            pid = runtime.database.get_setting("default_provider") or runtime.settings.default_provider
-            model = runtime.database.get_setting("default_model") or runtime.settings.default_model
+            pid, model = runtime.default_model_route()
         try:
             provider = runtime.providers.get(pid)
         except KeyError:
