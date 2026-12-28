@@ -12,6 +12,17 @@ This project follows Semantic Versioning for public releases.
 ### Changed
 - Grok chat now uses the xAI Responses API (`https://api.grok.com/v1/responses`) instead of the deprecated Chat Completions endpoint. Grok requests default to a 900-second timeout, and Settings Test connection waits up to 90 seconds for Grok, without changing the 90-second / 15-second limits used by the other providers.
 
+### Fixed
+
+Selected fixes on `main` since v0.4.0:
+
+- Chat marks interrupted replies as unconfirmed rather than letting you save partial text. Studio waits for confirmation even at its 8,000-character limit and does not pass clipped output to the next agent. ([#207](https://github.com/sui-ni2/personal-ai-os/pull/207), [#233](https://github.com/sui-ni2/personal-ai-os/pull/233))
+- New memories default to the selected project. While Chat restores or switches conversations, it keeps the draft and waits for the intended destination before sending. ([#208](https://github.com/sui-ni2/personal-ai-os/pull/208), [#237](https://github.com/sui-ni2/personal-ai-os/pull/237))
+- Backups stop if required data cannot be read or the source database disappears, rather than reporting success with missing data. Earlier backups are preserved. ([#236](https://github.com/sui-ni2/personal-ai-os/pull/236), [#244](https://github.com/sui-ni2/personal-ai-os/pull/244))
+- Compact and full project handoffs now read project state, experience and workflows from one database snapshot, so concurrent updates no longer mix old and new records. ([#242](https://github.com/sui-ni2/personal-ai-os/pull/242))
+- Settings waits for the saved routing policy to load before enabling edits. A failed read can be retried without overwriting the fallback configuration. ([#243](https://github.com/sui-ni2/personal-ai-os/pull/243))
+- Editing a conflicting memory proposal disables its review actions until you save or cancel. A failed save keeps your draft instead of applying the old text. ([#245](https://github.com/sui-ni2/personal-ai-os/pull/245))
+
 ## [0.4.0] - 2026-12-13
 
 ### Added
