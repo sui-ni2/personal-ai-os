@@ -451,15 +451,14 @@ def save_realtime_transcript(
     conversation = runtime.database.get_conversation(conversation_id)
     if conversation is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    prior_messages = runtime.database.list_messages(conversation_id)
-    if payload.role == "user" and conversation.title == "New conversation" and not prior_messages:
-        runtime.database.update_conversation_title(
-            conversation_id, conversation_title(payload.content)
-        )
     message = runtime.database.add_message(
         conversation_id,
         MessageRole.USER if payload.role == "user" else MessageRole.ASSISTANT,
         payload.content,
+        first_user_title=(
+            conversation_title(payload.content)
+            if payload.role == "user" and conversation.title == "New conversation" else None
+        ),
     )
     updated = runtime.database.get_conversation(conversation_id)
     assert updated is not None
