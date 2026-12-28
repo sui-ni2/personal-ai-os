@@ -77,49 +77,59 @@ class ProjectHandoffService:
         }
 
     def build(self, project_id: str, *, mode: HandoffMode = "compact") -> dict[str, Any]:
-        states = self.state.list_state(project_id)
-        experiences = self.state.list_experience(project_id)
-        workflows = self.workflow.list_workflows(project_id)
-
         if mode == "compact":
-            state_limit = MAX_COMPACT_STATES
-            experience_limit = MAX_COMPACT_EXPERIENCES
-            workflow_limit = MAX_COMPACT_WORKFLOWS
-            selected_states = [
-                self._compact_state(item) for item in states[:state_limit]
-            ]
-            selected_experiences = [
-                self._compact_experience(item)
-                for item in experiences[:experience_limit]
-            ]
-            selected_workflows = [
-                self._compact_workflow(item)
-                for item in workflows[:workflow_limit]
-            ]
+            limits = (MAX_COMPACT_STATES, MAX_COMPACT_EXPERIENCES, MAX_COMPACT_WORKFLOWS)
         elif mode == "full":
-            state_limit = MAX_FULL_STATES
-            experience_limit = MAX_FULL_EXPERIENCES
-            workflow_limit = MAX_FULL_WORKFLOWS
-            selected_states = states[:state_limit]
-            selected_experiences = experiences[:experience_limit]
-            selected_workflows = workflows[:workflow_limit]
+            limits = (MAX_FULL_STATES, MAX_FULL_EXPERIENCES, MAX_FULL_WORKFLOWS)
         else:
             raise ValueError(f"Unsupported handoff mode: {mode}")
+        state_limit, experience_limit, workflow_limit = limits
 
+        # Both stores are in this project database. Finish lazy table creation
+        # before BEGIN: the migration helpers use executescript, which can commit.
+        with self.state._connect(project_id) as connection:
+            self.workflow._migrate(connection)
+            connection.execute("BEGIN")
+            state_rows = connection.execute(
+                "SELECT * FROM current_state ORDER BY namespace, key LIMIT ?", (state_limit,)
+            ).fetchall()
+            experience_rows = connection.execute(
+                "SELECT * FROM experiences ORDER BY created_at DESC LIMIT ?", (experience_limit,)
+            ).fetchall()
+            workflow_rows = connection.execute(
+                "SELECT * FROM workflows ORDER BY updated_at DESC LIMIT ?",
+                (workflow_limit,),
+            ).fetchall()
+            inventory = connection.execute(
+                """SELECT (SELECT COUNT(*) FROM current_state) AS states,
+                          (SELECT COUNT(*) FROM experiences) AS experiences,
+                          COUNT(*) AS workflows,
+                          COUNT(CASE WHEN status = 'active' THEN 1 END) AS active,
+                          COUNT(CASE WHEN status = 'completed' THEN 1 END) AS completed
+                   FROM workflows"""
+            ).fetchone()
+
+        selected_states = [self.state._state_from_row(row) for row in state_rows]
+        selected_experiences = [dict(row) for row in experience_rows]
+        selected_workflows = [self.workflow._row_to_workflow(row) for row in workflow_rows]
+        if mode == "compact":
+            selected_states = [self._compact_state(item) for item in selected_states]
+            selected_experiences = [self._compact_experience(item) for item in selected_experiences]
+            selected_workflows = [self._compact_workflow(item) for item in selected_workflows]
+
+        counts = {key: inventory[key] for key in ("states", "experiences", "workflows")}
         truncated = (
-            len(states) > state_limit
-            or len(experiences) > experience_limit
-            or len(workflows) > workflow_limit
+            counts["states"] > state_limit
+            or counts["experiences"] > experience_limit
+            or counts["workflows"] > workflow_limit
         )
         # This is a read-only inventory of recorded workflow positions, not a claim
         # that tasks or real-world side effects have been independently verified.
         resume = {
             "recorded_workflows": {
-                "active": sum(item["status"] == "active" for item in workflows),
-                "completed": sum(item["status"] == "completed" for item in workflows),
-                "other": sum(
-                    item["status"] not in {"active", "completed"} for item in workflows
-                ),
+                "active": inventory["active"],
+                "completed": inventory["completed"],
+                "other": counts["workflows"] - inventory["active"] - inventory["completed"],
             },
             "next_steps": [
                 {
@@ -137,11 +147,7 @@ class ProjectHandoffService:
             "project_id": project_id,
             "mode": mode,
             "resume": resume,
-            "counts": {
-                "states": len(states),
-                "experiences": len(experiences),
-                "workflows": len(workflows),
-            },
+            "counts": counts,
             "truncated": truncated,
             "states": selected_states,
             "experiences": selected_experiences,
