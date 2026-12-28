@@ -25,6 +25,8 @@ from .studio_v2_service import (
 )
 from .studio_v2_tool_policy import evaluate_effective_tool_policy
 
+STUDIO_OUTPUT_CHAR_LIMIT = 8000
+
 ACTIVE = ("queued", "running", "awaiting_approval")
 RULES = {"external_write", "private_scope_transfer", "destructive_change", "uncertain_authority", "needs_user_input"}
 RULE_LABEL = {"external_write": "外部写入", "private_scope_transfer": "跨隐私范围", "destructive_change": "破坏性变更", "uncertain_authority": "授权不明或方案冲突", "needs_user_input": "缺少人工输入"}
@@ -438,15 +440,22 @@ class StudioOrchestrationEngine:
         reservation = governance.reserve_budget("general",tokens=tokens+2400,reason="studio_provider_turn")
         if reservation["blocked"]:
             raise RunFailure("已达 General 或账户预算上限；未发起模型调用")
-        out=[]; length=0; started=monotonic(); status="failed"
+        out=[]; length=0; output_bytes=0; started=monotonic(); status="failed"
         try:
             async with asyncio.timeout(75):
                 async with aclosing(provider.stream(messages,model)) as stream:
                     async for chunk in stream:
-                        out.append(chunk[:max(0,8000-length)])
-                        length+=len(out[-1])
-                        if length >= 8000:
-                            break
+                        if not chunk:
+                            continue
+                        length += len(chunk)
+                        # Count only observed text, without copying an oversized delta all at once.
+                        output_bytes += sum(len(chunk[i:i + STUDIO_OUTPUT_CHAR_LIMIT].encode())
+                                            for i in range(0, len(chunk), STUDIO_OUTPUT_CHAR_LIMIT))
+                        if length > STUDIO_OUTPUT_CHAR_LIMIT:
+                            raise RunFailure("模型回复超过 Studio 长度上限；未保存截断内容。请缩短请求后重试")
+                        out.append(chunk)
+                        # At exactly the limit, keep reading: the adapter still has to
+                        # validate the terminal frame before the turn can be committed.
             status="succeeded"
             return "".join(out)
         except asyncio.CancelledError:
@@ -454,7 +463,7 @@ class StudioOrchestrationEngine:
             raise
         finally:
             try:
-                governance.record_usage(conversation_id=row["conversation_id"],project_id="general",provider=provider.id,model=model,input_tokens=tokens,output_tokens=max(1,len("".join(out).encode())//4) if out else None,status=status,latency_ms=round((monotonic()-started)*1000))
+                governance.record_usage(conversation_id=row["conversation_id"],project_id="general",provider=provider.id,model=model,input_tokens=tokens,output_tokens=max(1,output_bytes//4) if output_bytes else None,status=status,latency_ms=round((monotonic()-started)*1000))
             finally:
                 governance.settle_budget_reservation(reservation["reservation_id"],status="committed" if status=="succeeded" else "unknown")
 
@@ -487,7 +496,7 @@ class StudioOrchestrationEngine:
         for value in sorted({bot.private_prompt.strip() for bot in members.values()} | set(extra),key=len,reverse=True):
             if value:
                 raw=raw.replace(value,"[已隐藏私有配置]")
-        return raw.strip()[:8000]
+        return raw.strip()[:STUDIO_OUTPUT_CHAR_LIMIT]
 
     async def work(self, run_id, worker, publish):
         if not self.claim(run_id,worker):
