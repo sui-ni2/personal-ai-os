@@ -71,15 +71,28 @@ def build_backup(data_dir: Path, output_dir: Path) -> Path:
         (Path(temporary) / "manifest.json").write_text(
             json.dumps(manifest, indent=2), encoding="utf-8"
         )
-        with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_DEFLATED) as bundle:
-            bundle.write(staging, "data/")
-            for item in Path(temporary).rglob("*"):
-                if item.is_file():
-                    bundle.write(item, item.relative_to(temporary).as_posix())
-    with zipfile.ZipFile(archive) as bundle:
-        if bundle.testzip() is not None or "manifest.json" not in bundle.namelist():
-            archive.unlink(missing_ok=True)
-            raise SystemExit("Backup verification failed")
+        # Stage on the destination filesystem: a failed ZIP may still have a valid
+        # directory and manifest, and must never be offered as a completed backup.
+        with tempfile.TemporaryDirectory(prefix=".paos-backup-", dir=output_dir) as publication:
+            pending = Path(publication) / "pending.zip"
+            with zipfile.ZipFile(
+                pending, "x", compression=zipfile.ZIP_DEFLATED, strict_timestamps=False
+            ) as bundle:
+                bundle.write(staging, "data/")
+                for item in Path(temporary).rglob("*"):
+                    if item.is_file():
+                        bundle.write(item, item.relative_to(temporary).as_posix())
+            with zipfile.ZipFile(pending) as bundle:
+                if bundle.testzip() is not None or "manifest.json" not in bundle.namelist():
+                    raise SystemExit("Backup verification failed")
+            # Reserve exclusively only after verification, so replace cannot
+            # overwrite an existing recovery point even on a name collision.
+            archive.touch(exist_ok=False)
+            try:
+                pending.replace(archive)
+            except OSError:
+                archive.unlink(missing_ok=True)
+                raise
     return archive
 
 
