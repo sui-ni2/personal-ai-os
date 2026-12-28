@@ -7,11 +7,19 @@
 
 This page is a compact index of public, reviewer-verifiable maintenance evidence. It does not replace the dated evidence ledger and it does not upgrade repository activity into end-user adoption.
 
+## Status as of 2026-12-28
+
+- Latest published stable release: [v0.4.0](https://github.com/sui-ni2/personal-ai-os/releases/tag/v0.4.0), published 2026-12-13. Subsequent changes on `main` are not represented as part of that tagged release.
+- Upstream [FastMCP PR #4881](https://github.com/PrefectHQ/fastmcp/pull/4881) was merged on 2026-11-10. The October snapshot below retains its status at the time.
+- External [issue #155](https://github.com/sui-ni2/personal-ai-os/issues/155) and maintainer [fix #156](https://github.com/sui-ni2/personal-ai-os/pull/156) document externally reported technical feedback and a merged fix (2026-11-01), not an independent installation, re-test, or ongoing adoption.
+
+**INDEPENDENT_ADOPTION_VERIFIED = 0.** The remainder is the historical October 22 snapshot.
+
 ## Project purpose
 
 Personal AI OS is a local-first, provider-neutral workspace for long-running AI work. Projects, reviewed memory, tools, execution history, and continuity state belong to the workspace while model providers remain replaceable execution engines.
 
-The current stable release is `v0.3.0`. The repository provides a documented no-key evaluation path, Windows and Docker startup paths, provider adapters, project continuity, MCP tooling, auditable execution, security gates, and maintainer automation.
+At the 2026-10-22 snapshot, the stable release was `v0.3.0`. The repository provides a documented no-key evaluation path, Windows and Docker startup paths, provider adapters, project continuity, MCP tooling, auditable execution, security gates, and maintainer automation.
 
 ## Public reach
 
@@ -55,7 +63,7 @@ Repository ownership is explicit in `.github/CODEOWNERS` and `MAINTAINERS.md`.
 
 ## Upstream open-source contribution evidence
 
-The maintainer also contributes outside this repository. Current public FastMCP evidence includes:
+The maintainer also contributes outside this repository. Public FastMCP evidence at the 2026-10-22 snapshot includes:
 
 - [PrefectHQ/fastmcp PR #4849](https://github.com/PrefectHQ/fastmcp/pull/4849) — merged; rejects non-positive upstream token expiry with regression coverage.
 - [PrefectHQ/fastmcp PR #4861](https://github.com/PrefectHQ/fastmcp/pull/4861) — merged; adds bounded OIDC discovery caching with caller isolation and failure retry semantics.
