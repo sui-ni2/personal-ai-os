@@ -1,6 +1,7 @@
 param(
     [switch]$CheckOnly,
-    [switch]$SkipSmoke
+    [switch]$SkipSmoke,
+    [ValidateNotNullOrEmpty()][string]$PythonPath
 )
 
 $ErrorActionPreference = "Stop"
@@ -33,23 +34,28 @@ foreach ($relativePath in $requiredFiles) {
     }
 }
 
-$pythonCommand = Get-Command py -ErrorAction SilentlyContinue
 $pythonPrefix = @()
-if ($pythonCommand) {
-    $pythonExe = $pythonCommand.Source
-    $pythonPrefix = @("-3")
-} else {
-    $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
-    if (-not $pythonCommand) {
-        throw "Python 3.11+ is required. Install Python, reopen the terminal, and run this script again."
+if ($PSBoundParameters.ContainsKey("PythonPath")) {
+    if (-not (Test-Path -LiteralPath $PythonPath -PathType Leaf) -or [IO.Path]::GetExtension($PythonPath) -ne ".exe") {
+        throw "PythonPath must identify an existing Python executable (.exe)."
     }
-    $pythonExe = $pythonCommand.Source
+    $pythonExe = (Get-Item -LiteralPath $PythonPath).FullName
+} else {
+    $pythonCommand = Get-Command py -ErrorAction SilentlyContinue
+    if ($pythonCommand) {
+        $pythonExe = $pythonCommand.Source
+        $pythonPrefix = @("-3")
+    } else {
+        $pythonCommand = Get-Command python -ErrorAction SilentlyContinue
+        if (-not $pythonCommand) {
+            throw "Python 3.11+ is required. Install Python, reopen the terminal, and run this script again."
+        }
+        $pythonExe = $pythonCommand.Source
+    }
 }
 
-$pythonProbeArgs = @() + $pythonPrefix + @(
-    "-c",
-    "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')"
-)
+$versionProbe = "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}')"
+$pythonProbeArgs = @() + $pythonPrefix + @("-c", $versionProbe)
 $pythonVersionText = (& $pythonExe @pythonProbeArgs).Trim()
 Assert-LastExitCode "Python version check"
 try {
@@ -124,6 +130,15 @@ if (-not (Test-Path -LiteralPath $venvPython)) {
     Write-Host "Created .venv."
 } else {
     Write-Host "Existing .venv preserved."
+}
+
+if ($PSBoundParameters.ContainsKey("PythonPath")) {
+    $venvVersion = & $venvPython -c $versionProbe
+    Assert-LastExitCode "Virtual environment Python version check"
+    if ($venvVersion -ne $pythonVersionText) {
+        throw "The .venv uses Python $venvVersion, not the selected $pythonVersionText. The environment was not replaced."
+    }
+    Write-Host "[PASS] Virtual environment uses selected Python $venvVersion."
 }
 
 & $venvPython -m pip install -r requirements-dev.txt
