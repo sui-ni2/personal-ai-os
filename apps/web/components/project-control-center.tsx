@@ -25,6 +25,7 @@ const labels: Record<string, string> = {
   goals: "Goal", current_state: "Current state", tasks: "Tasks", decisions: "Decisions", outcomes: "Outcomes",
   blockers: "Blockers", next_actions: "Next action", changed_files: "Changed files",
 };
+const compactRecordCount = 4;
 const editableNamespaces = new Set(["task", "decision", "outcome"]);
 
 function summary(record: StateRecord) {
@@ -43,13 +44,14 @@ export function ProjectControlCenter({ projectId, onCheckpointSaved }: { project
   const [highlight, setHighlight] = useState<{ key: string }>();
   const [notice, setNotice] = useState("");
   const [actionError, setActionError] = useState("");
+  const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
   const [reviewRevision, setReviewRevision] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestRef = useRef<AbortController | null>(null);
   const projectPath = `/api/projects/${encodeURIComponent(projectId)}`;
   const busy = Boolean(pending) || refreshing;
 
-  async function load(silent = true) {
+  async function load(silent = true, reveal?: Pick<StateRecord, "namespace" | "key">) {
     requestRef.current?.abort();
     const request = new AbortController();
     requestRef.current = request;
@@ -58,7 +60,15 @@ export function ProjectControlCenter({ projectId, onCheckpointSaved }: { project
     setError(false);
     try {
       const result = await apiJson<ControlCenter>(`${projectPath}/control-center`, { signal: request.signal, cache: "no-store" });
-      if (!request.signal.aborted) setData(result);
+      if (!request.signal.aborted) {
+        setData(result);
+        if (reveal) {
+          const section = Object.keys(labels).find((name) =>
+            result.state[name]?.findIndex((row) => row.namespace === reveal.namespace && row.key === reveal.key) >= compactRecordCount,
+          );
+          if (section) setExpandedSections((current) => ({ ...current, [section]: true }));
+        }
+      }
     } catch {
       if (!request.signal.aborted) setError(true);
     } finally {
@@ -80,15 +90,15 @@ export function ProjectControlCenter({ projectId, onCheckpointSaved }: { project
     return () => window.clearTimeout(timeout);
   }, [highlight]);
 
-  async function runAction(action: NonNullable<typeof pending>, work: () => Promise<void>, failure: string) {
+  async function runAction(action: NonNullable<typeof pending>, work: () => Promise<void | Pick<StateRecord, "namespace" | "key">>, failure: string) {
     if (busy) return;
     setPending(action);
     setNotice("");
     setActionError("");
     try {
-      await work();
+      const reveal = await work();
       if (action !== "checkpoint") setReviewRevision((revision) => revision + 1);
-      await load();
+      await load(true, reveal || undefined);
     } catch {
       setActionError(failure);
     } finally {
@@ -119,6 +129,7 @@ export function ProjectControlCenter({ projectId, onCheckpointSaved }: { project
       setEditing(undefined);
       setHighlight({ key: `${namespace}/${key}` });
       setNotice("Project update saved.");
+      return { namespace, key };
     }, "Could not save the update. Refresh and check whether the record changed before retrying.");
   }
 
@@ -211,6 +222,8 @@ export function ProjectControlCenter({ projectId, onCheckpointSaved }: { project
       <div className="mt-5 grid gap-3 lg:grid-cols-2">
         {Object.keys(labels).map((section) => {
           const records = data.state[section] || [];
+          const expanded = Boolean(expandedSections[section]);
+          const listId = `records-${projectId}-${section}`;
           if (!records.length && !["tasks", "blockers", "next_actions"].includes(section)) return null;
           return (
             <article key={section} className="min-w-0 rounded-control border border-line bg-surface p-4">
@@ -220,8 +233,8 @@ export function ProjectControlCenter({ projectId, onCheckpointSaved }: { project
                 <span className="ml-auto text-xs text-text-tertiary">{records.length}</span>
               </div>
               {records.length ? (
-                <ul className="mt-3 space-y-2 text-sm text-text-secondary">
-                  {records.slice(0, 4).map((record) => {
+                <ul id={listId} className="mt-3 space-y-2 text-sm text-text-secondary">
+                  {(expanded ? records : records.slice(0, compactRecordCount)).map((record) => {
                     const key = `${record.namespace}/${record.key}`;
                     const locked = record.status === "locked";
                     return (
@@ -242,6 +255,12 @@ export function ProjectControlCenter({ projectId, onCheckpointSaved }: { project
                   })}
                 </ul>
               ) : <p className="mt-3 text-sm text-text-tertiary">Nothing recorded.</p>}
+              {records.length > compactRecordCount && (
+                <button type="button" className="button-quiet mt-2" aria-controls={listId} aria-expanded={expanded}
+                  onClick={() => setExpandedSections((current) => ({ ...current, [section]: !current[section] }))}>
+                  {expanded ? "Show fewer" : `Show all ${records.length}`} {section.replaceAll("_", " ")}
+                </button>
+              )}
             </article>
           );
         })}
