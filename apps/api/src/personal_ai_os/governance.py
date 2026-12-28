@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
 from calendar import monthrange
 from datetime import datetime, timedelta, timezone
 from math import ceil
@@ -194,8 +195,10 @@ class GovernanceService:
             row = connection.execute(
                 "SELECT * FROM execution_runs WHERE id = ? AND tenant_id = ?", (run_id, self.database.tenant_id)
             ).fetchone()
-        if not row:
-            return None
+        return self._execution_receipt(row) if row is not None else None
+
+    @staticmethod
+    def _execution_receipt(row: sqlite3.Row) -> dict[str, Any]:
         item = dict(row)
         item.pop("tenant_id", None)
         item["detail"] = json.loads(item.pop("detail_json"))
@@ -207,13 +210,16 @@ class GovernanceService:
                 "SELECT * FROM execution_runs WHERE conversation_id = ? AND tenant_id = ? ORDER BY created_at DESC",
                 (conversation_id, self.database.tenant_id),
             ).fetchall()
-        items = []
-        for row in rows:
-            item = dict(row)
-            item.pop("tenant_id", None)
-            item["detail"] = json.loads(item.pop("detail_json"))
-            items.append(item)
-        return items
+        return [self._execution_receipt(row) for row in rows]
+
+    def latest_project_execution(self, project_id: str) -> dict[str, Any] | None:
+        with self.database.connect() as connection:
+            row = connection.execute(
+                "SELECT * FROM execution_runs WHERE tenant_id = ? AND project_id = ? "
+                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                (self.database.tenant_id, project_id),
+            ).fetchone()
+        return self._execution_receipt(row) if row is not None else None
 
     def record_usage(self, *, conversation_id: str, project_id: str, provider: str, model: str, input_tokens: int, output_tokens: int | None, status: str, latency_ms: int) -> None:
         with self.database.connect() as connection:
