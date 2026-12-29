@@ -329,6 +329,12 @@ export function ChatWorkspace() {
   }
 
   async function openConversation(id: string, restore?: { savedId: string | null; cancelled: () => boolean }) {
+    // Only a selection in this exact drawer may dismiss it. A restore, a retry
+    // outside history, or a response aimed at a since-reopened drawer may not.
+    const drawer = restore ? null : historyDialogRef.current;
+    const closeSelectionDrawer = () => {
+      if (drawer && historyDialogRef.current === drawer) closeHistory();
+    };
     const load = ++conversationLoad.current;
     const isCurrent = () => load === conversationLoad.current &&
       (!restore || (!restore.cancelled() && window.localStorage.getItem(ACTIVE_CONVERSATION_KEY) === restore.savedId));
@@ -343,8 +349,7 @@ export function ChatWorkspace() {
       setProject(detail.conversation.project_id || "general");
       setMessages(detail.messages.map((item) => ({ id: item.id, role: item.role === "user" || item.role === "assistant" ? item.role : "system", content: item.content })));
       setTrace(detail.execution_events);
-      if (historyOpen) closeHistory();
-      else setHistoryOpen(false);
+      closeSelectionDrawer();
       window.localStorage.setItem(ACTIVE_CONVERSATION_KEY, detail.conversation.id);
     } catch (error) {
       if (!isCurrent()) return;
@@ -355,7 +360,7 @@ export function ChatWorkspace() {
       } else {
         // Don't silently send a follow-up to the previous or default project.
         setUnavailableConversation(id);
-        if (historyOpen) closeHistory();
+        closeSelectionDrawer();
       }
     } finally {
       if (load === conversationLoad.current && !restore?.cancelled()) setLoadingConversation(false);
