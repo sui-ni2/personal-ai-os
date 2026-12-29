@@ -104,6 +104,10 @@ jobs:
         run: |
           test -f dist/server/index.js
           test -f dist/.openai/hosting.json
+      - name: Check hosted home hydration in Chromium
+        run: |
+          pnpm exec playwright install --with-deps --only-shell chromium
+          pnpm exec playwright test --config e2e/hosted/playwright.config.ts
 
   container:
     name: Container build, health, and mobile shell

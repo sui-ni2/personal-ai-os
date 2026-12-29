@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   CalendarDays,
@@ -57,9 +57,11 @@ export function HomeWorkspace() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [settings, setSettings] = useState<ModelSettings>();
   const [connection, setConnection] = useState<"loading" | "ready" | "partial" | "unavailable">("loading");
-  const now = useMemo(() => new Date(), []);
+  // The server-rendered preview cannot know the visitor's local date or time zone.
+  const [now, setNow] = useState<Date | null>(null);
 
   useEffect(() => {
+    setNow(new Date());
     if (mobilePreview) {
       setConnection("unavailable");
       return;
@@ -106,9 +108,9 @@ export function HomeWorkspace() {
 
       <div className="pt-10 sm:pt-14">
         <p className="text-[13px] font-medium tracking-[0.01em] text-text-tertiary">
-          {new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" }).format(now)}
+          {now ? new Intl.DateTimeFormat("en-US", { weekday: "long", month: "long", day: "numeric" }).format(now) : "Your workspace"}
         </p>
-        <h1 className="mt-2 font-serif text-[2rem] font-normal leading-[1.12] tracking-[-0.028em] text-text-primary sm:text-[2.35rem]">{greetingFor(now.getHours())}</h1>
+        <h1 className="mt-2 font-serif text-[2rem] font-normal leading-[1.12] tracking-[-0.028em] text-text-primary sm:text-[2.35rem]">{now ? greetingFor(now.getHours()) : "Welcome."}</h1>
         <p className="mt-3 text-[15px] leading-6 text-text-secondary">What would you like to move forward?</p>
 
         <div className="relative mt-4 aspect-[16/7] min-h-[150px] w-full overflow-hidden rounded-[24px] sm:mt-6 sm:aspect-[2.65/1]">
