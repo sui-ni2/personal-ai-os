@@ -853,13 +853,14 @@ class Database:
                     self.tenant_id,
                 ),
             )
-        self.add_repository_event(
-            event_type="artifact.created",
-            summary=f"Created artifact: {record.title}",
-            artifact_id=record.id,
-            project_id=record.project_id,
-            details={"kind": record.kind},
-        )
+            self._insert_repository_event(
+                connection,
+                event_type="artifact.created",
+                summary=f"Created artifact: {record.title}",
+                artifact_id=record.id,
+                project_id=record.project_id,
+                details={"kind": record.kind},
+            )
         return record
 
     def list_artifacts(self, project_id: str | None = None) -> list[Artifact]:
@@ -894,6 +895,20 @@ class Database:
         project_id: str | None = None,
         details: dict[str, Any] | None = None,
     ) -> RepositoryEvent:
+        with self.connect() as connection:
+            return self._insert_repository_event(
+                connection, event_type, summary, artifact_id, project_id, details,
+            )
+
+    def _insert_repository_event(
+        self,
+        connection: sqlite3.Connection,
+        event_type: str,
+        summary: str,
+        artifact_id: str | None = None,
+        project_id: str | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> RepositoryEvent:
         record = RepositoryEvent(
             id=str(uuid4()),
             event_type=event_type,
@@ -902,21 +917,20 @@ class Database:
             project_id=project_id,
             details=details or {},
         )
-        with self.connect() as connection:
-            connection.execute(
-                "INSERT INTO repository_events(id, event_type, summary, artifact_id, project_id, "
-                "details_json, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    record.id,
-                    record.event_type,
-                    record.summary,
-                    record.artifact_id,
-                    record.project_id,
-                    json.dumps(record.details),
-                    record.created_at.isoformat(),
-                    self.tenant_id,
-                ),
-            )
+        connection.execute(
+            "INSERT INTO repository_events(id, event_type, summary, artifact_id, project_id, "
+            "details_json, created_at, tenant_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                record.id,
+                record.event_type,
+                record.summary,
+                record.artifact_id,
+                record.project_id,
+                json.dumps(record.details),
+                record.created_at.isoformat(),
+                self.tenant_id,
+            ),
+        )
         return record
 
     def list_repository_events(self, project_id: str | None = None) -> list[RepositoryEvent]:
