@@ -6,7 +6,7 @@ This page is a compact map of claims that reviewers, users, and contributors can
 
 - Personal AI OS is an open-source, local-first, provider-neutral workspace for long-running AI work.
 - The repository is licensed under Apache-2.0.
-- The documented current stable line is `v0.3.x`; the README identifies `v0.3.0` as the current stable tagged release. `v0.2.0` remains historical release evidence.
+- The current published release is [v0.4.0](https://github.com/sui-ni2/personal-ai-os/releases/tag/v0.4.0). The [security policy](../SECURITY.md#supported-versions) covers the `v0.4.x` line and `main`; `v0.3.x` and earlier are historical. When reporting a test, give the tested tag or branch and its full commit SHA: a checkout of `main` can include changes not in the tag.
 - The community edition is runnable locally. Managed-cloud accounts, billing, and device sync remain outside the currently live product boundary.
 
 Primary sources: [`README.md`](../README.md), [`LICENSE`](../LICENSE), and [`docs/product-contract.md`](product-contract.md).
@@ -29,7 +29,7 @@ The repository currently contains runnable implementations for:
 
 - Chat, Projects, reviewed Memory, Repository, and Settings surfaces;
 - restart-safe conversation and project persistence;
-- OpenAI, Anthropic, and Grok (xAI) remote adapters plus explicitly enabled local Ollama;
+- OpenAI and Anthropic remote adapters plus explicitly enabled local Ollama; native Grok (xAI) is available on `main`, not in the `v0.4.0` tag;
 - an allowlisted MCP gateway with HTTP and fixed-command-alias stdio connectors;
 - auditable execution events and bounded/redacted tool results;
 - an installable PWA shell and server-mediated GPT Live path;
