@@ -139,7 +139,7 @@ export function ChatWorkspace() {
     setMode(requestedMode);
     if (mobilePreview) {
       setProviders([
-        { id: "openai", configured: false, models: ["gpt-5.1", "gpt-4.1-mini"] },
+        { id: "openai", configured: false, models: ["gpt-5.1", "gpt-6-luna"] },
         { id: "anthropic", configured: false, models: ["claude-sonnet-4-6"] },
         { id: "grok", configured: false, models: ["grok-4.7", "grok-4.6"] },
       ]);
@@ -196,7 +196,7 @@ export function ChatWorkspace() {
           return;
         }
         setProviders([
-          { id: "openai", configured: false, models: ["gpt-5.1", "gpt-4.1-mini"] },
+          { id: "openai", configured: false, models: ["gpt-5.1", "gpt-6-luna"] },
           { id: "anthropic", configured: false, models: ["claude-sonnet-4-6"] },
           { id: "grok", configured: false, models: ["grok-4.7", "grok-4.6"] },
         ]);
@@ -294,6 +294,7 @@ export function ChatWorkspace() {
   const selectedConnector = useMemo(() => connectors.find((item) => item.id === connectorId), [connectorId, connectors]);
   const selectedProvider = useMemo(() => providers.find((item) => item.id === provider), [provider, providers]);
   const providerReady = Boolean(selectedProvider?.configured);
+  const retiringOpenAIModel = provider === "openai" && (model === "gpt-4.1-mini" || model === "gpt-4.1-mini-2025-04-14");
   const retiredAnthropicModel = provider === "anthropic" && (model === "claude-sonnet-4-5" || model === "claude-sonnet-4-5-20250929");
   const activeConversation = useMemo(() => conversations.find((item) => item.id === conversationId), [conversationId, conversations]);
   const title = activeConversation?.title || "New conversation";
@@ -855,6 +856,11 @@ export function ChatWorkspace() {
               {sendScope && <details className="mx-auto mb-2 max-w-[780px] rounded-control border border-line bg-surface-subtle px-3 py-2 text-xs text-text-secondary"><summary className="cursor-pointer font-medium text-text-primary">What left this workspace for the last request</summary><dl className="mt-2 grid gap-1 sm:grid-cols-2"><div><dt className="text-text-tertiary">AI service</dt><dd>{sendScope.provider} / {sendScope.model}</dd></div><div><dt className="text-text-tertiary">Project</dt><dd>{sendScope.project_id}</dd></div><div><dt className="text-text-tertiary">Context</dt><dd>{sendScope.context_categories.join(", ")}</dd></div><div><dt className="text-text-tertiary">Approximate size</dt><dd>{sendScope.approximate_context_tokens} tokens · {sendScope.context_precision.toLowerCase()}</dd></div><div><dt className="text-text-tertiary">Reviewed memory</dt><dd>{sendScope.reviewed_memory_ids.length} references</dd></div><div><dt className="text-text-tertiary">Secrets</dt><dd>Not included</dd></div></dl></details>}
               {useMcp && <div className="mx-auto mb-2 grid max-w-[780px] gap-2 rounded-control bg-surface-subtle p-2 sm:grid-cols-2"><label className="text-xs font-medium text-text-secondary">Connector<select className="field mt-1 w-full" value={connectorId} onChange={(event) => selectConnector(event.target.value)}><option value="local-reference">Built-in reference</option>{connectors.filter((item) => item.enabled).map((item) => <option key={item.id} value={item.id}>{item.name} · {item.connection_status}</option>)}</select></label><label className="text-xs font-medium text-text-secondary">Tool<select className="field mt-1 w-full" value={toolName} onChange={(event) => setToolName(event.target.value)}>{(connectorId === "local-reference" ? ["system.echo"] : selectedConnector?.allowed_tools || []).map((item) => <option key={item} value={item}>{item}</option>)}</select></label></div>}
               {experienceMode === "advanced" && <label className="mx-auto mb-2 flex max-w-[780px] items-center gap-2 px-2 text-xs text-text-secondary"><input type="checkbox" className="size-4" checked={allowFallback} onChange={(event) => setAllowFallback(event.target.checked)} aria-label="Allow one policy-approved fallback" />Allow one policy-approved fallback for this request. The same scoped context is used; provider sessions and tool approvals are never copied.</label>}
+              {retiringOpenAIModel && (
+                <p className="mx-auto mb-2 max-w-[780px] rounded-control bg-warning/10 px-3 py-2 text-xs text-warning" role="status">
+                  OpenAI shutdown date for this model: January 14, 2027. Use Model to choose another option for this chat, or change your default in Settings.
+                </p>
+              )}
               {retiredAnthropicModel && (
                 <p className="mx-auto mb-2 max-w-[780px] rounded-control bg-warning/10 px-3 py-2 text-xs text-warning" role="status">
                   Anthropic retired this model. Choose an available model using the Model button above before sending.

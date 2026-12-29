@@ -55,6 +55,10 @@ class OpenAIAdapter:
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
 
+    def _native_luna(self, model: str) -> bool:
+        # Compatible/Local gateways share this adapter, but own their model IDs.
+        return self.id == "openai" and model == "gpt-6-luna"
+
     def _messages(self, messages: list[Message]) -> list[dict[str, Any]]:
         formatted: list[dict[str, Any]] = []
         for message in messages:
@@ -94,6 +98,9 @@ class OpenAIAdapter:
             "tool_choice": "required",
             "stream": False,
         }
+        if self._native_luna(model):
+            # Luna supports Chat Completions function calls only without reasoning.
+            payload["reasoning_effort"] = "none"
         item = await self._post_json(payload)
         try:
             choice = item["choices"][0]
@@ -202,6 +209,8 @@ class OpenAIAdapter:
             ]
         )
         payload = {"model": model, "messages": followup_messages, "stream": True}
+        if self._native_luna(model):
+            payload["reasoning_effort"] = "none"
         async for chunk in self._stream_payload(payload):
             yield chunk
 
