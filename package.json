@@ -9,7 +9,7 @@
     "build:web": "pnpm --filter @personal-ai-os/web build",
     "build:static": "node scripts/build-static.mjs",
     "check:web": "pnpm --filter @personal-ai-os/web typecheck",
-    "test:e2e": "playwright test"
+    "test:e2e": "node scripts/run-e2e.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.13.0",
