@@ -46,6 +46,7 @@ export function ProjectControlCenter({ projectId, onCheckpointSaved }: { project
   const [actionError, setActionError] = useState("");
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>({});
   const [reviewRevision, setReviewRevision] = useState(0);
+  const draftRevision = useRef(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestRef = useRef<AbortController | null>(null);
   const projectPath = `/api/projects/${encodeURIComponent(projectId)}`;
@@ -112,10 +113,11 @@ export function ProjectControlCenter({ projectId, onCheckpointSaved }: { project
     if (!value || busy) return;
     const replacesLocked = editing?.status === "locked";
     if (replacesLocked && !window.confirm("Replace this locked record with the edited version and lock it again? The original remains in history.")) return;
+    const submittedRevision = draftRevision.current;
     await runAction("save", async () => {
       const namespace = editing?.namespace ?? kind;
       const key = editing?.key ?? `${namespace}-${Date.now()}`;
-      await apiJson(`${projectPath}/state/records`, {
+      const saved = await apiJson<StateRecord>(`${projectPath}/state/records`, {
         method: "PUT",
         body: JSON.stringify({
           namespace, key,
@@ -125,10 +127,16 @@ export function ProjectControlCenter({ projectId, onCheckpointSaved }: { project
           ...(replacesLocked ? { lock: true, supersede_locked: true } : {}),
         }),
       });
-      setText("");
-      setEditing(undefined);
+      const draftChanged = submittedRevision !== draftRevision.current;
+      if (!draftChanged) {
+        setText("");
+        setEditing(undefined);
+      } else if (editing) {
+        // Keep editing the same record against the version this request actually saved.
+        setEditing(saved);
+      }
       setHighlight({ key: `${namespace}/${key}` });
-      setNotice("Project update saved.");
+      setNotice(draftChanged ? "Project update saved. Your newer draft has not been saved." : "Project update saved.");
       return { namespace, key };
     }, "Could not save the update. Refresh and check whether the record changed before retrying.");
   }
@@ -208,8 +216,8 @@ export function ProjectControlCenter({ projectId, onCheckpointSaved }: { project
       <ProjectReconciliationPreview projectId={projectId} revision={reviewRevision} />
 
       <form className="mt-5 grid gap-2 rounded-control border border-line bg-surface/35 p-3 sm:grid-cols-[10rem_1fr_auto]" onSubmit={saveRecord}>
-        <label><span className="sr-only">Record type</span><select className="field w-full" value={kind} onChange={(event) => setKind(event.target.value)} disabled={Boolean(editing)}>{["goal", "current_state", "task", "decision", "outcome", "blocker", "next_action"].map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
-        <label><span className="sr-only">Project update</span><input ref={inputRef} className="field w-full" value={text} onChange={(event) => setText(event.target.value)} placeholder={editing ? "Edit the selected project update" : "Add an authoritative project update"} maxLength={500} required /></label>
+        <label><span className="sr-only">Record type</span><select className="field w-full" value={kind} onChange={(event) => { draftRevision.current += 1; setKind(event.target.value); }} disabled={Boolean(editing)}>{["goal", "current_state", "task", "decision", "outcome", "blocker", "next_action"].map((item) => <option key={item} value={item}>{item.replaceAll("_", " ")}</option>)}</select></label>
+        <label><span className="sr-only">Project update</span><input ref={inputRef} className="field w-full" value={text} onChange={(event) => { draftRevision.current += 1; setText(event.target.value); }} placeholder={editing ? "Edit the selected project update" : "Add an authoritative project update"} maxLength={500} required /></label>
         <div className="flex gap-2">
           <button className="button-secondary" disabled={busy}><Plus aria-hidden size={15} />{pending === "save" ? "Saving…" : editing ? "Save" : "Add"}</button>
           {editing ? <button type="button" className="button-quiet" disabled={busy} onClick={cancelEdit}>Cancel</button> : null}
