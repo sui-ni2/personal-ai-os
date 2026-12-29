@@ -165,6 +165,22 @@ pnpm install --frozen-lockfile
 
 Then start the API and web app with the two scripts above.
 
+### Anthropic model selection on current main
+
+New installs list `claude-sonnet-4-6` first for Anthropic; the Haiku option and the
+workspace's default provider (OpenAI) are unchanged. Anthropic [retired Sonnet 4.5 on
+November 30, 2026](https://platform.claude.com/docs/en/about-claude/model-deprecations).
+If you explicitly configured the retired model, update your server-side
+`PERSONAL_AI_OS_ANTHROPIC_MODELS` list and restart the API. Choose a supported model
+in **Chat → Model** or **Settings → Default AI**. Saved settings and history are not
+rewritten. **Test connection** probes the first model in your allowlist.
+
+Sonnet 4.6 supports this adapter's
+[named tool choice](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools).
+Anthropic recommends Sonnet 5.6 generally, but it rejects forced named tool calls.
+Check the vendor's [model lifecycle](https://platform.claude.com/docs/en/about-claude/model-deprecations)
+before switching models.
+
 ### Grok (xAI)
 
 Grok is a supported remote chat provider. Create an API key in the xAI console, put it only in the server environment, restart the API, then choose a Grok model in Chat or Settings.

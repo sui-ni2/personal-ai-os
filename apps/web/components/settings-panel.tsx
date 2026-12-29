@@ -115,6 +115,7 @@ export function SettingsPanel() {
     return () => window.clearTimeout(timeout);
   }, [saveState]);
   const selected = settings?.providers.find((item) => item.id === provider);
+  const currentModelUnlisted = Boolean(selected && model && !selected.models.includes(model));
   const interfaceModeCard = (
     <section className="panel p-4 sm:p-5" aria-labelledby="interface-mode-settings">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -304,10 +305,12 @@ export function SettingsPanel() {
               </label>
               <label className="text-xs font-medium text-text-secondary">Model
                 <select className="field mt-1.5 w-full" value={model} disabled={saveState === "saving"} onChange={(event) => { setDraft({ provider, model: event.target.value }); setSaveState("idle"); }}>
+                  {currentModelUnlisted && <option value={model} disabled>{model} (No longer offered by this configuration)</option>}
                   {(selected?.models || []).map((item) => <option key={item} value={item}>{item}</option>)}
                 </select>
               </label>
             </div>
+            {currentModelUnlisted && <p className="mt-2 text-sm text-text-secondary">Your saved model has not changed. Choose an available model and save to replace it.</p>}
             <button className="button-primary mt-4 w-full" disabled={saveState === "saving" || !selected?.models.includes(model)}>{saveState === "saved" ? <><Check aria-hidden size={17} />Saved</> : saveState === "saving" ? "Saving…" : "Save default"}</button>
             <p className="sr-only" role="status" aria-live="polite">{saveState === "saved" ? "Default model saved." : ""}</p>
             {saveState === "error" && <p className="mt-2 text-sm text-danger" role="alert">The default model could not be confirmed. Your selection is still here; retry or reload to check.</p>}

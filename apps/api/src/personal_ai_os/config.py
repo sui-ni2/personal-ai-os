@@ -272,7 +272,7 @@ class Settings:
             cors_origins=_csv(os.getenv("PERSONAL_AI_OS_CORS_ORIGINS", "http://localhost:3000")),
             openai_models=_csv(os.getenv("PERSONAL_AI_OS_OPENAI_MODELS", "gpt-5.1,gpt-4.1-mini")),
             anthropic_models=_csv(
-                os.getenv("PERSONAL_AI_OS_ANTHROPIC_MODELS", "claude-sonnet-4-5,claude-haiku-4-5")
+                os.getenv("PERSONAL_AI_OS_ANTHROPIC_MODELS", "claude-sonnet-4-6,claude-haiku-4-5")
             ),
             default_provider=os.getenv("PERSONAL_AI_OS_DEFAULT_PROVIDER", "openai"),
             default_model=os.getenv("PERSONAL_AI_OS_DEFAULT_MODEL", "gpt-5.1"),

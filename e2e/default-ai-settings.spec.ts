@@ -101,3 +101,33 @@ test("an untouched default selection still follows refreshed server settings", a
   await expect(provider(page)).toHaveValue("anthropic");
   await expect(model(page)).toHaveValue("anthropic-e2e");
 });
+
+for (const stale of ["claude-sonnet-4-5", "custom-model-no-longer-listed"]) {
+  test(`Settings does not disguise the unlisted saved model ${stale} as a replacement`, async ({ page, request }) => {
+    let patches = 0;
+    await page.route("**/api/settings", async route => {
+      if (route.request().method() === "PATCH") {
+        patches++;
+        return route.continue();
+      }
+      if (route.request().method() === "GET" && !patches) {
+        const response = await route.fetch();
+        return route.fulfill({ response, json: { ...(await response.json()), default_provider: "anthropic", default_model: stale } });
+      }
+      return route.continue();
+    });
+    await page.goto("/settings");
+    const picker = model(page);
+    await expect(picker).toHaveValue(stale);
+    await expect(picker.locator("option:checked")).toHaveText(`${stale} (No longer offered by this configuration)`);
+    const save = form(page).getByRole("button", { name: "Save default" });
+    await expect(save).toBeDisabled();
+    await picker.selectOption("anthropic-e2e");
+    await expect(save).toBeEnabled();
+    expect(patches).toBe(0);
+    await save.click();
+    await expect(form(page).getByRole("status")).toHaveText("Default model saved.");
+    expect(patches).toBe(1);
+    await verifyPersisted(page, request);
+  });
+}
