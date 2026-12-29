@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
-from uuid import uuid4
+from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from pydantic import ValidationError
 
@@ -324,6 +324,10 @@ def _statements(script: str) -> list[str]:
     if buffer.strip():
         raise MigrationSafetyError("Migration SQL contains an incomplete statement")
     return statements
+
+
+class ArtifactRetryConflict(ValueError):
+    """A previous save already used this attempt key with different fields."""
 
 
 class Database:
@@ -836,12 +840,17 @@ class Database:
             ).fetchone()
         return self._memory_from_row(row) if row else None
 
-    def create_artifact(self, values: dict[str, Any]) -> Artifact:
-        record = Artifact(id=str(uuid4()), **values)
+    def create_artifact(self, values: dict[str, Any], *, idempotency_key: UUID | None = None) -> Artifact:
+        # Keep the existing primary key and schema. Keyed intents have a stable v5 ID;
+        # unkeyed callers keep v4 and may intentionally create identical outcomes.
+        record_id = (uuid5(NAMESPACE_URL, json.dumps(["personal-ai-os:artifact", self.tenant_id,
+                                                      self.actor_id, str(idempotency_key)]))
+                     if idempotency_key is not None else uuid4())
+        record = Artifact(id=str(record_id), **values)
         with self.connect() as connection:
-            connection.execute(
+            inserted = connection.execute(
                 "INSERT INTO artifacts(id, kind, locator, title, metadata_json, project_id, created_at, tenant_id) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)" + (" ON CONFLICT(id) DO NOTHING" if idempotency_key is not None else ""),
                 (
                     record.id,
                     record.kind,
@@ -853,6 +862,15 @@ class Database:
                     self.tenant_id,
                 ),
             )
+            if not inserted.rowcount:
+                row = connection.execute("SELECT * FROM artifacts WHERE id = ? AND tenant_id = ?",
+                                         (record.id, self.tenant_id)).fetchone()
+                existing = self._artifact_from_row(row) if row else None
+                def fields(item: Artifact) -> str:
+                    return json.dumps(item.model_dump(exclude={"id", "created_at"}), sort_keys=True)
+                if existing is None or fields(existing) != fields(record):
+                    raise ArtifactRetryConflict("This save attempt already belongs to a different outcome.")
+                return existing
             self._insert_repository_event(
                 connection,
                 event_type="artifact.created",
@@ -874,18 +892,13 @@ class Database:
                 f"SELECT * FROM artifacts WHERE {where} ORDER BY created_at DESC",
                 params,
             ).fetchall()
-        return [
-            Artifact(
-                id=row["id"],
-                kind=row["kind"],
-                locator=row["locator"],
-                title=row["title"],
-                metadata=json.loads(row["metadata_json"]),
-                project_id=row["project_id"],
-                created_at=row["created_at"],
-            )
-            for row in rows
-        ]
+        return [self._artifact_from_row(row) for row in rows]
+
+    @staticmethod
+    def _artifact_from_row(row: sqlite3.Row) -> Artifact:
+        return Artifact(id=row["id"], kind=row["kind"], locator=row["locator"], title=row["title"],
+                        metadata=json.loads(row["metadata_json"]), project_id=row["project_id"],
+                        created_at=row["created_at"])
 
     def add_repository_event(
         self,

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from typing import Any, Literal
+from uuid import UUID
 
 from personal_ai_os_core import MemoryStatus
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -198,6 +199,7 @@ class ProjectWorkflowAdvance(BaseModel):
 
 
 class ArtifactCreate(BaseModel):
+    idempotency_key: UUID | None = None
     kind: Literal["file", "url", "note"]
     locator: str = Field(min_length=1, max_length=4000)
     title: str = Field(min_length=1, max_length=500)
