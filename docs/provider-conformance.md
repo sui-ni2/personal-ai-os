@@ -27,5 +27,10 @@ provider session, credentials, private thread state, or hidden reasoning. A
 request with a tool action never falls back automatically: any ambiguous
 external effect stays `OUTCOME_UNKNOWN` or requires a new confirmation.
 
+Active reviewed memories can have an optional `valid_from` timestamp. Chat uses a
+memory beginning at that instant, not before. Use an explicit offset or `Z`;
+zone-less values are treated as UTC. Without a timestamp, the memory is eligible
+immediately. A scheduled memory stays visible in the memory list.
+
 `MOCK_CONTRACT_TEST != REAL_PROVIDER_VALIDATION`. Real provider smoke remains
 an external release gate when credentials are deliberately configured.

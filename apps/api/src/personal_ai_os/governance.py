@@ -9,8 +9,6 @@ from math import ceil
 from typing import Any
 from uuid import uuid4
 
-from personal_ai_os_core import MemoryStatus
-
 from .db import Database
 from .project_state import ProjectStateService
 from .project_workflow import ProjectWorkflowService
@@ -59,14 +57,15 @@ class GovernanceService:
     def __init__(self, database: Database) -> None:
         self.database = database
 
-    def reviewed_memories(self, project_id: str) -> list[dict[str, Any]]:
+    def reviewed_memories(self, project_id: str, *, as_of: datetime | None = None) -> list[dict[str, Any]]:
         return [
             item.model_dump(mode="json")
-            for item in self.database.list_memories(MemoryStatus.ACTIVE.value)
-            if item.project_id in {None, project_id}
-        ][:20]
+            for item in self.database.effective_context_memories(project_id, at=as_of or _now())
+        ]
 
-    def send_scope_preview(self, runtime: Runtime, request: ChatRequest) -> dict[str, Any]:
+    def send_scope_preview(
+        self, runtime: Runtime, request: ChatRequest, *, as_of: datetime | None = None
+    ) -> dict[str, Any]:
         project = runtime.projects.get(request.project_id)
         if request.conversation_id:
             conversation = runtime.database.get_conversation(request.conversation_id)
@@ -89,7 +88,7 @@ class GovernanceService:
             if request.conversation_id and runtime.database.get_conversation(request.conversation_id)
             else []
         )
-        memories = self.reviewed_memories(request.project_id)
+        memories = self.reviewed_memories(request.project_id, as_of=as_of)
         tool_availability = []
         if request.tool:
             tool_availability.append(
