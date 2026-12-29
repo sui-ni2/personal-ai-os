@@ -116,11 +116,41 @@ test("an unsuccessful save preserves the draft for an explicit retry", async ({ 
   await open(page, id);
   await page.route("**/api/repository/artifacts", route => route.fulfill({ status: 503, json: {} }), { times: 1 });
   await save(page).click();
-  await expect(page.getByRole("alert").filter({ hasText: "The outcome could not be saved" })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Save not confirmed" })).toBeVisible();
   await expect(title(page)).toHaveValue("First outcome");
   await expect(locator(page)).toHaveValue("note:first");
   await save(page).click();
   await expect(page.getByText("First outcome", { exact: true })).toBeVisible();
   const items = (await (await request.get(api + "/repository/artifacts?project_id=" + id)).json()).items;
   expect(items).toHaveLength(1);
+});
+
+test("retry after a committed save loses its reply does not duplicate the outcome or activity", async ({ page, request }, info) => {
+  const id = await project(request, "Lost outcome reply " + info.project.name);
+  await open(page, id);
+  const path = "/repository/artifacts?project_id=" + id;
+  const timeline = "/repository/timeline?project_id=" + id;
+  const rows = async (suffix: string) => (await (await request.get(api + suffix)).json()).items as { id: string; event_type?: string }[];
+  await page.route("**/api/repository/artifacts", async route => {
+    const response = await route.fetch();
+    try {
+      expect(response.status()).toBe(201);
+      await route.abort("failed"); // The server committed; only its acknowledgement is lost.
+    } finally { await response.dispose(); }
+  }, { times: 1 });
+  await save(page).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Save not confirmed" })).toBeVisible();
+  const original = await rows(path);
+  expect(original).toHaveLength(1);
+  await save(page).click();
+  await expect(title(page)).toHaveValue("");
+  expect(await rows(path)).toEqual(original);
+  expect((await rows(timeline)).filter(row => row.event_type === "artifact.created")).toHaveLength(1);
+  // A deliberate new save with identical fields is a new outcome, not a retry.
+  await title(page).fill("First outcome");
+  await locator(page).fill("note:first");
+  await save(page).click();
+  await expect(title(page)).toHaveValue("");
+  expect(await rows(path)).toHaveLength(2);
+  expect((await rows(timeline)).filter(row => row.event_type === "artifact.created")).toHaveLength(2);
 });

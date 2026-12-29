@@ -55,6 +55,7 @@ export function RepositoryManager() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
 
+  const saveAttempt = useRef<{ payload: string; key: string } | null>(null);
   const draftRevision = useRef(0);
   const navigationRevision = useRef(0);
   const loadedFilter = useRef<string | null>(null);
@@ -138,10 +139,17 @@ export function RepositoryManager() {
     setSaving(true);
     setSaveError("");
     try {
+      const payload = { kind, title: title.trim(), locator: locator.trim(), project_id: createProject, metadata: {} };
+      const serialized = JSON.stringify(payload);
+      // getRandomValues also works on a local HTTP LAN where randomUUID is unavailable.
+      const key = saveAttempt.current?.payload === serialized ? saveAttempt.current.key :
+        Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, "0")).join("");
+      saveAttempt.current = { payload: serialized, key };
       await apiJson("/api/repository/artifacts", {
         method: "POST",
-        body: JSON.stringify({ kind, title: title.trim(), locator: locator.trim(), project_id: createProject, metadata: {} }),
+        body: JSON.stringify({ ...payload, idempotency_key: key }),
       });
+      saveAttempt.current = null;
       // This acknowledgement belongs to the submitted draft, not any later edits or navigation.
       if (draftRevision.current === submittedDraft) {
         setTitle("");
@@ -150,7 +158,7 @@ export function RepositoryManager() {
       }
       setRevision((value) => value + 1);
     } catch {
-      setSaveError("The outcome could not be saved. Check the local API and try again.");
+      setSaveError("Save not confirmed. Check the local API and retry this outcome.");
     } finally { setSaving(false); }
   }
 

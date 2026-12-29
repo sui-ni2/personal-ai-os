@@ -17,6 +17,7 @@ from personal_ai_os_providers import ProviderError, ProviderRateLimited
 
 from .auth import require_browser_confirmation
 from .chat import conversation_title, stream_chat
+from .db import ArtifactRetryConflict
 from .governance import GovernanceService
 from .runtime import Runtime
 from .schemas import (
@@ -588,7 +589,12 @@ def create_artifact(payload: ArtifactCreate, request: Request) -> dict[str, obje
             runtime.projects.get(payload.project_id)
         except KeyError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return runtime.database.create_artifact(payload.model_dump()).model_dump(mode="json")
+    try:
+        record = runtime.database.create_artifact(payload.model_dump(exclude={"idempotency_key"}),
+                                                   idempotency_key=payload.idempotency_key)
+    except ArtifactRetryConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return record.model_dump(mode="json")
 
 
 @router.get("/repository/timeline")
