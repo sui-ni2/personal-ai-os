@@ -165,6 +165,20 @@ pnpm install --frozen-lockfile
 
 Then start the API and web app with the two scripts above.
 
+### OpenAI model selection on current main
+
+The default remains `gpt-5.1`; new installs also offer `gpt-6-luna`.
+OpenAI [lists January 14, 2027 as the shutdown date](https://developers.openai.com/api/docs/deprecations)
+for `gpt-4.1-mini` and `gpt-4.1-mini-2025-04-14`. If you configured either ID,
+edit `PERSONAL_AI_OS_OPENAI_MODELS`, restart the API, then explicitly choose
+a supported model in **Settings → Default AI**. Saved settings and conversation
+history are not automatically migrated. **Chat → Model** can change the selection
+for a chat without writing a new workspace default.
+
+The native adapter uses [Luna's Chat Completions tool mode](https://developers.openai.com/api/docs/models/gpt-6-luna):
+it disables reasoning for the tool request and the follow-up containing the tool result.
+Plain text/image chat keeps the model's default effort. No compatible gateway is reconfigured.
+
 ### Anthropic model selection on current main
 
 New installs list `claude-sonnet-4-6` first for Anthropic; the Haiku option and the

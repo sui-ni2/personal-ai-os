@@ -19,7 +19,7 @@ def _message() -> list[Message]:
 @pytest.mark.asyncio
 @pytest.mark.skipif(not os.getenv("PERSONAL_AI_OS_OPENAI_API_KEY"), reason="OpenAI server-side API key is not configured")
 async def test_openai_live_smoke() -> None:
-    model = _model("PERSONAL_AI_OS_OPENAI_MODELS", "gpt-4.1-mini")
+    model = _model("PERSONAL_AI_OS_OPENAI_MODELS", "gpt-6-luna")
     adapter = OpenAIAdapter(os.getenv("PERSONAL_AI_OS_OPENAI_API_KEY"), (model,), 45, 1)
     output = "".join([item async for item in adapter.stream(_message(), model)])
     assert output.strip()

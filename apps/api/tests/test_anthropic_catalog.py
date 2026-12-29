@@ -18,7 +18,7 @@ def test_fresh_anthropic_catalog_and_global_default(tmp_path):
                 "id": "anthropic", "configured": False,
                 "models": ["claude-sonnet-4-6", "claude-haiku-4-5"],
             }
-            assert catalog["openai"]["models"] == ["gpt-5.1", "gpt-4.1-mini"]
+            assert catalog["openai"]["models"] == ["gpt-5.1", "gpt-6-luna"]
             assert (settings.json()["default_provider"], settings.json()["default_model"]) == ("openai", "gpt-5.1")
 
 

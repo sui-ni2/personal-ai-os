@@ -270,7 +270,7 @@ class Settings:
         return cls(
             data_dir=data_dir,
             cors_origins=_csv(os.getenv("PERSONAL_AI_OS_CORS_ORIGINS", "http://localhost:3000")),
-            openai_models=_csv(os.getenv("PERSONAL_AI_OS_OPENAI_MODELS", "gpt-5.1,gpt-4.1-mini")),
+            openai_models=_csv(os.getenv("PERSONAL_AI_OS_OPENAI_MODELS", "gpt-5.1,gpt-6-luna")),
             anthropic_models=_csv(
                 os.getenv("PERSONAL_AI_OS_ANTHROPIC_MODELS", "claude-sonnet-4-6,claude-haiku-4-5")
             ),
