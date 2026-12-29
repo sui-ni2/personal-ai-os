@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any, Iterator
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from personal_ai_os_core import (
     Artifact,
     Conversation,
@@ -657,6 +659,35 @@ class Database:
         with self.connect() as connection:
             rows = connection.execute(query, params).fetchall()
         return [self._memory_from_row(row) for row in rows]
+
+    def effective_context_memories(self, project_id: str, *, at: datetime) -> list[MemoryRecord]:
+        """Select up to 20 active, in-scope records effective at the request instant."""
+        items: list[MemoryRecord] = []
+        with self.connect() as connection:
+            rows = connection.execute(
+                "SELECT * FROM memories WHERE tenant_id = ? AND status = ? "
+                "AND (project_id IS NULL OR project_id = ?) ORDER BY updated_at DESC",
+                (self.tenant_id, MemoryStatus.ACTIVE.value, project_id),
+            )
+            for row in rows:
+                try:
+                    item = self._memory_from_row(row)
+                except ValidationError as exc:
+                    # A malformed legacy start cannot establish eligibility. Do not
+                    # change the stored row or silently suppress unrelated errors.
+                    if all(error["loc"] == ("valid_from",) for error in exc.errors()):
+                        continue
+                    raise
+                start = item.valid_from
+                if start is not None:
+                    if start.tzinfo is None:
+                        start = start.replace(tzinfo=timezone.utc)
+                    if start > at:
+                        continue
+                items.append(item)
+                if len(items) == 20:
+                    break
+        return items
 
     @staticmethod
     def _memory_from_row(row: sqlite3.Row) -> MemoryRecord:

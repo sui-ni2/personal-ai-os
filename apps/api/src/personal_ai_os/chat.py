@@ -4,6 +4,7 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import datetime, timezone
 from time import perf_counter
 from typing import Any
 from uuid import uuid4
@@ -174,7 +175,8 @@ async def stream_chat(
         return
 
     try:
-        scope = governance.send_scope_preview(runtime, request)
+        memory_cutoff = datetime.now(timezone.utc)
+        scope = governance.send_scope_preview(runtime, request, as_of=memory_cutoff)
     except ValueError as exc:
         yield _sse(
             ExecutionEvent(
@@ -317,7 +319,7 @@ async def stream_chat(
                 + workflow_state
             ),
         )
-        reviewed_memories = governance.reviewed_memories(request.project_id)
+        reviewed_memories = governance.reviewed_memories(request.project_id, as_of=memory_cutoff)
         runtime.database.mark_memories_used(
             [str(item["id"]) for item in reviewed_memories],
             why_used="active reviewed memory matched the current project or global scope",
