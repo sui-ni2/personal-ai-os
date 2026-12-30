@@ -77,6 +77,27 @@ def test_doctor_redacts_malformed_update_metadata(tmp_path: Path) -> None:
     assert report["update"] == {"metadata_present": True, "status": "UNAVAILABLE_OR_REDACTED"}
 
 
+@pytest.mark.parametrize("status", [["fixture-note"], {"phase": "fixture-note"}])
+def test_doctor_cli_redacts_structured_update_status(tmp_path: Path, status) -> None:
+    state_file = tmp_path / "update-state.json"
+    original = json.dumps({"status": status}).encode("utf-8")
+    state_file.write_bytes(original)
+    data_dir = tmp_path / "data"
+    command = Path(__file__).resolve().parents[3] / "scripts" / "doctor.py"
+    result = subprocess.run(
+        [sys.executable, "-S", str(command), "--install-dir", str(tmp_path), "--data-dir", str(data_dir), "--json"],
+        capture_output=True, text=True,
+        env={key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "PATH") if key in os.environ},
+    )
+    assert result.returncode == 0, result.stderr
+    report = json.loads(result.stdout)
+    assert report["update"] == {"metadata_present": True, "status": "UNAVAILABLE_OR_REDACTED"}
+    assert report["database"]["status"] == "missing"
+    assert "fixture-note" not in result.stdout + result.stderr
+    assert state_file.read_bytes() == original
+    assert not data_dir.exists()
+
+
 def test_doctor_uses_the_canonical_runtime_database_path_and_migration_version(tmp_path: Path) -> None:
     data_dir = tmp_path / "data"
     database = _migrated_database(data_dir)

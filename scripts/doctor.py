@@ -96,7 +96,7 @@ def _update_state(path: Path) -> dict[str, object]:
     allowed = {"UPDATING", "INSTALLED", "UPDATED", "ROLLED_BACK", "UPDATE_FAILED_SAFE"}
     return {
         "metadata_present": True,
-        "status": status if status in allowed else "UNAVAILABLE_OR_REDACTED",
+        "status": status if isinstance(status, str) and status in allowed else "UNAVAILABLE_OR_REDACTED",
     }
 
 
