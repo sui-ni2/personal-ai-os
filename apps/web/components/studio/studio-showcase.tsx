@@ -60,6 +60,8 @@ export function StudioShowcase() {
   const [approvals, setApprovals] = useState<Record<string, StudioApproval>>({});
   const [runs, setRuns] = useState<Record<string, StudioOrchestrationRun | null>>({});
   const [live, setLive] = useState<Record<string, LiveReply | null>>({});
+  // Uploads outlive the composer when the user returns to the hub or switches rooms.
+  const [captureRooms, setCaptureRooms] = useState<Set<string>>(() => new Set());
   const [drafts, setDrafts] = useState<Record<string, ComposerDraft>>({});
   const [handoffs, setHandoffs] = useState<Record<string, HandoffBanner | null>>({});
   const [forward, setForward] = useState<StudioForwardPreview | null>(null);
@@ -233,7 +235,7 @@ export function StudioShowcase() {
   }
 
   async function send() {
-    if (!active || busy) return;
+    if (!active || busy || captureRooms.has(active.id)) return;
     const draft = drafts[active.id] ?? emptyComposerDraft;
     const handoff = handoffs[active.id];
     const baseText = draft.text.trim() || (draft.attachments.length ? `请帮我查看：${draft.attachments.map((i) => i.name).join("、")}` : "");
@@ -1295,6 +1297,7 @@ export function StudioShowcase() {
             )}
 
             <PillComposer
+              key={active.id}
               conversation={active}
               friend={friend}
               bots={bots}
@@ -1309,6 +1312,16 @@ export function StudioShowcase() {
               onOpenAuthOptions={() => { setAuthTargetBotId(friend?.id ?? null); setOverlay("authOptions"); }}
               onClearHandoff={() => setHandoffs((old) => ({ ...old, [active.id]: null }))}
               onNotify={showToast}
+              capturing={captureRooms.has(active.id)}
+              onCaptureChange={(pending) => setCaptureRooms((old) => {
+                const next = new Set(old);
+                if (pending) next.add(active.id); else next.delete(active.id);
+                return next;
+              })}
+              onAttach={(item) => setDrafts((old) => {
+                const latest = old[active.id] ?? emptyComposerDraft;
+                return { ...old, [active.id]: { ...latest, attachments: [...latest.attachments, item] } };
+              })}
               onDraft={(next) => setDrafts((old) => ({ ...old, [active.id]: next }))}
               onSend={() => void send()}
               onStop={() => void stopActiveRun()}
