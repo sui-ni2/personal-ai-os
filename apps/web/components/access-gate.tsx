@@ -2,7 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { LockKeyhole, Sparkles } from "lucide-react";
-import { apiJson, AUTH_REQUIRED_EVENT } from "@/lib/api";
+import { apiJson, ApiResponseError, AUTH_REQUIRED_EVENT } from "@/lib/api";
 
 type AuthStatus = { required: boolean; authenticated: boolean };
 
@@ -58,8 +58,14 @@ export function AccessGate({ children }: { children: React.ReactNode }) {
       setPassword("");
       setSessionExpired(false);
       setStatus({ required: true, authenticated: true });
-    } catch {
-      setError("That password did not work. Check it and try again.");
+    } catch (error) {
+      if (error instanceof ApiResponseError && error.status === 401) {
+        setError("That password did not work. Check it and try again.");
+      } else if (error instanceof ApiResponseError && error.status === 429) {
+        setError("Too many sign-in attempts. Wait a while before trying again.");
+      } else {
+        setError("Could not unlock your workspace. Check your connection and try again.");
+      }
     } finally {
       setSubmitting(false);
     }
