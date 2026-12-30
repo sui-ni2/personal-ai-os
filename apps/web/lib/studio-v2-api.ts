@@ -319,6 +319,11 @@ export function deleteStudioAvatar(avatarId: string): Promise<{ status: string; 
   );
 }
 
+// Also distinguishes older marker-only messages whose stored names end in .png.
+export function studioAttachmentLabel(item: StudioAttachmentMeta): string {
+  return item.kind === "screenshot" && !item.media_id ? `${item.name}（无图像）` : item.name;
+}
+
 export function studioMediaUrl(url?: string | null): string | null {
   if (!url || !url.startsWith("/api/v2/studio/media/")) return null;
   return url;

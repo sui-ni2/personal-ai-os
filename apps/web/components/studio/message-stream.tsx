@@ -1,10 +1,10 @@
 "use client";
 
-import { ArrowUpRight, BookOpen, Camera, Check, Copy, LockKeyhole, Paperclip, ShieldAlert, X } from "lucide-react";
+import { ArrowUpRight, BookOpen, Bookmark, Camera, Check, Copy, LockKeyhole, Paperclip, ShieldAlert, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { RichMessage } from "@/components/rich-message";
 import {
-  studioMediaUrl, type StudioApproval, type StudioApprovalDecision, type StudioArtifact,
+  studioAttachmentLabel, studioMediaUrl, type StudioApproval, type StudioApprovalDecision, type StudioArtifact,
   type StudioBot, type StudioConversation, type StudioForwardPreview, type StudioMessage,
 } from "@/lib/studio-v2-api";
 import { BotMascot, resolveBotMascot, type StudioUiPrefs } from "./studio-mascot";
@@ -287,12 +287,14 @@ function MessageRow({
                     className="px-2.5 py-1 rounded-xl text-xs inline-flex items-center gap-1.5"
                     style={{ backgroundColor: "var(--st-surface)", border: "1px solid var(--st-border)" }}
                   >
-                    {item.kind === "screenshot" ? (
+                    {item.kind === "screenshot" && !item.media_id ? (
+                      <Bookmark size={12} aria-hidden="true" />
+                    ) : item.kind === "screenshot" ? (
                       <Camera size={12} style={{ color: "var(--st-accent)" }} />
                     ) : (
                       <Paperclip size={12} style={{ color: "var(--st-muted)" }} />
                     )}
-                    <span>{item.name}</span>
+                    <span>{studioAttachmentLabel(item)}</span>
                   </span>
                 );
               })}
