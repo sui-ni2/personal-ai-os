@@ -1,8 +1,8 @@
 "use client";
 
-import { ArrowUp, Camera, ImagePlus, LockKeyhole, Paperclip, Square, X } from "lucide-react";
+import { ArrowUp, Bookmark, Camera, ImagePlus, LockKeyhole, Paperclip, Square, X } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
-import { studioMediaUrl, uploadStudioMedia, type StudioAttachmentMeta, type StudioBot, type StudioConversation, type StudioStopKind } from "@/lib/studio-v2-api";
+import { studioAttachmentLabel, studioMediaUrl, uploadStudioMedia, type StudioAttachmentMeta, type StudioBot, type StudioConversation, type StudioStopKind } from "@/lib/studio-v2-api";
 import { BotMascot, resolveBotMascot, type StudioUiPrefs } from "./studio-mascot";
 
 export type ComposerDraft = {
@@ -221,11 +221,12 @@ export function PillComposer({
     if (capturing || busy || locked) return;
     onCaptureChange(true);
     const stamp = new Date().toTimeString().slice(0, 5).replace(":", "");
-    const fallbackMeta: StudioAttachmentMeta = {
-      name: `即时截屏-${stamp}.png`,
-      kind: "screenshot",
-      size_bytes: Math.max(1024, Math.round(window.innerWidth * window.innerHeight * 0.12)),
-    };
+    function attachMarker(reason: string) {
+      // Still useful as a timestamped note, but the draft has no confirmed image attachment.
+      onAttach({ name: `画面标记-${stamp}`, kind: "screenshot" });
+      onNotify(`${reason}；仅附带标记，消息不含图像。需要识图请手动上传图片。`);
+      input.current?.focus();
+    }
 
     try {
       if (typeof navigator !== "undefined" && navigator.mediaDevices?.getDisplayMedia) {
@@ -234,28 +235,27 @@ export function PillComposer({
           const captured = await extractStreamFrameBlob(stream);
           if (captured) {
             const ext = captured.blob.type === "image/webp" ? "webp" : "png";
-            await uploadAndAttachImage(captured.blob, `即时截屏-${stamp}${captured.dims}.${ext}`, "screenshot");
-            onNotify("已截取真实画面并上传，直接发送即可识图分析");
+            try {
+              await uploadAndAttachImage(captured.blob, `即时截屏-${stamp}${captured.dims}.${ext}`, "screenshot");
+              onNotify("已截取真实画面并上传，直接发送即可识图分析");
+            } catch {
+              attachMarker("未能确认截图上传成功");
+            }
           } else {
-            onAttach(fallbackMeta);
-            onNotify("已附带画面标记，直接发送即可分析");
-            input.current?.focus();
+            attachMarker("未取得截图");
           }
         } finally {
           stream.getTracks().forEach((t) => t.stop());
         }
         return;
       }
-      onAttach(fallbackMeta);
-      onNotify("当前环境不支持屏幕共享，已附带画面标记");
-      input.current?.focus();
+      attachMarker("当前环境不支持屏幕共享");
     } catch (err) {
       const name = err instanceof Error ? err.name : "";
       if (name === "NotAllowedError" || name === "AbortError") {
         onNotify("未授予截屏权限，已取消");
       } else {
-        onAttach(fallbackMeta);
-        onNotify("截屏编码未完成，已附带画面标记");
+        attachMarker("未取得截图");
       }
     } finally {
       onCaptureChange(false);
@@ -401,15 +401,17 @@ export function PillComposer({
                   >
                     {thumbUrl ? (
                       <img src={thumbUrl} alt={item.name} className="w-5 h-5 rounded-full object-cover shrink-0" />
+                    ) : item.kind === "screenshot" && !item.media_id ? (
+                      <Bookmark size={12} aria-hidden="true" />
                     ) : item.kind === "screenshot" ? (
                       <Camera size={12} style={{ color: "var(--st-accent)" }} />
                     ) : (
                       <Paperclip size={12} />
                     )}
-                    <span className="truncate max-w-[190px]">{item.name}</span>
+                    <span className="truncate max-w-[190px]">{studioAttachmentLabel(item)}</span>
                     <button
                       type="button"
-                      aria-label={`移除 ${item.name}`}
+                      aria-label={`移除 ${studioAttachmentLabel(item)}`}
                       onClick={() => onDraft({ ...draft, attachments: draft.attachments.filter((_, i) => i !== idx) })}
                     >
                       <X size={12} />

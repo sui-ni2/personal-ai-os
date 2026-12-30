@@ -213,3 +213,15 @@ def test_vision_image_forwarding_and_dm_autotitle(runtime):
         assert settled["status"] == "completed"
         assert len(seen_images) == 1 and seen_images[0][0][0] == "image/png"
         assert client.get(f"{BASE}/conversations/{thread['id']}").json()["name"] == "帮我看下这张界面截图的层次重点"
+
+        # A marker remains useful as text metadata but never supplies pixels.
+        marked = client.post(
+            f"{BASE}/conversations/{thread['id']}/runs",
+            json={"text": "只记录这个位置", "attachments": [{"name": "画面标记-1200", "kind": "screenshot"}]},
+        )
+        assert marked.status_code == 201
+        assert _settle(client, marked.json()["run"]["id"])["status"] == "completed"
+        assert len(seen_images) == 2 and seen_images[1] == []
+        assert runtime.providers._providers["openai"].calls[-1][2]["attachments"] == [
+            {"name": "画面标记-1200", "kind": "screenshot", "has_image": False}
+        ]
