@@ -1541,15 +1541,17 @@ export function StudioShowcase() {
                     .then((updated) => setArtifacts((old) => ({ ...old, [updated.id]: updated })))
                     .catch(() => showToast("切换版本失败"));
                 }}
-                onRevise={(doc, instruction) => {
+                onDuplicate={(doc, source) => {
                   setBusy(true);
-                  const base = doc.versions.find((v) => v.version_number === doc.active_version)?.content ?? "";
-                  void reviseStudioArtifact(doc.conversation_id, doc.id, { content: base, instruction })
+                  void reviseStudioArtifact(doc.conversation_id, doc.id, {
+                    content: source.content,
+                    instruction: `复制自 v${source.version_number}，正文未改动`,
+                  })
                     .then((updated) => {
                       setArtifacts((old) => ({ ...old, [updated.id]: updated }));
-                      showToast("已生成新版本");
+                      showToast("已复制为新版本，正文未改动");
                     })
-                    .catch(() => showToast("改写版本失败"))
+                    .catch(() => showToast("复制为新版本失败"))
                     .finally(() => setBusy(false));
                 }}
                 onClose={() => setOverlay(null)}
