@@ -32,6 +32,8 @@ The full form keeps the richer current records already available through the pri
 - 200 recent experience records
 - 100 recent workflow runs
 
+State records in both modes are selected by namespace and key, not update time. A bounded selection can omit a newly updated record. Experiences and workflow runs are selected most recent first.
+
 The response includes total record counts and `truncated=true` when any limit is exceeded. The records, counts, and workflow resume inventory come from one read transaction in the project’s state/workflow database, even when another client updates the project during the request. The service counts all records but loads payloads only up to the selected limits.
 
 `full` means richer current-state detail; it does **not** mean an unbounded export.

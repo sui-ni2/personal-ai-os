@@ -118,7 +118,7 @@ export function ProjectHandoffPanel({ projectId, projectName }: Props) {
         <p className="mt-1 break-all text-xs text-text-secondary">{snapshot.project_id} · {snapshot.truncated ? "Bounded" : "Complete"}</p>
         <p className="mt-2 text-xs text-text-secondary">{snapshot.counts.experiences} experience notes · {snapshot.counts.workflows} recorded workflows</p>
         {recentStates.length > 0 && (
-          <ul className="mt-2 space-y-2" aria-label="Recent project records">
+          <ul className="mt-2 space-y-2" aria-label="Recently updated records in this snapshot">
             {recentStates.map((state) => {
               const match = evidence?.state_records.find((record) => record.namespace === state.namespace && record.key === state.key && record.version === state.version);
               const summary = [state.value.summary, state.value.title, state.value.text].find((value) => typeof value === "string" && value.trim());
@@ -156,7 +156,10 @@ export function ProjectHandoffPanel({ projectId, projectName }: Props) {
       ) : null}
       {snapshot.truncated ? (
         <p className="mt-2 text-xs leading-5 text-warning">
-          Older records are outside this bounded snapshot. Total counts above still reflect the stored project state.
+          This snapshot does not include every record. Total counts above still reflect the stored project state.
+          {snapshot.counts.states > snapshot.states.length && (
+            <> State records are selected by namespace and key, so newer state records can be outside this snapshot.</>
+          )}
         </p>
       ) : null}
       {snapshot.mode === "compact" ? (
