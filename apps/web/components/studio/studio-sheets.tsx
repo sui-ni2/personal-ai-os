@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowUpRight, Check, Copy, Download, Sparkles, Wifi, X } from "lucide-react";
+import { ArrowUpRight, Check, Copy, Download, Wifi, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import {
-  checkStudioProvider, type StudioArtifact, type StudioBot, type StudioConversation,
+  checkStudioProvider, type StudioArtifact, type StudioArtifactVersion, type StudioBot, type StudioConversation,
   type StudioExecutionPolicy, type StudioProvider, type StudioProviderCheckResponse,
   type StudioSharedTools,
 } from "@/lib/studio-v2-api";
@@ -887,7 +887,7 @@ export function ManuscriptSheet({
   busy,
   onPick,
   onSelectVersion,
-  onRevise,
+  onDuplicate,
   onClose,
 }: {
   artifacts: StudioArtifact[];
@@ -895,7 +895,7 @@ export function ManuscriptSheet({
   busy: boolean;
   onPick: (id: string) => void;
   onSelectVersion: (artifact: StudioArtifact, ver: number) => void;
-  onRevise: (artifact: StudioArtifact, instruction: string) => void;
+  onDuplicate: (artifact: StudioArtifact, source: StudioArtifactVersion) => void;
   onClose: () => void;
 }) {
   const [copied, setCopied] = useState(false);
@@ -994,12 +994,12 @@ export function ManuscriptSheet({
         <div className="flex items-center gap-2">
           <button
             type="button"
-            disabled={busy}
+            disabled={busy || !ver}
             className="h-8 px-3 rounded-full text-xs inline-flex items-center gap-1"
             style={{ backgroundColor: "var(--st-stone)", color: "var(--st-text)" }}
-            onClick={() => onRevise(doc, "精简成核心条目与下一步清单")}
+            onClick={() => ver && onDuplicate(doc, ver)}
           >
-            <Sparkles size={12} /> 精简摘要
+            <Copy size={12} /> 复制为新版本
           </button>
           <button
             type="button"
