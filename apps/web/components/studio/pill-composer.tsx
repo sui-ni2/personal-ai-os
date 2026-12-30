@@ -44,6 +44,9 @@ export function PillComposer({
   onClearHandoff,
   onNotify,
   onDraft,
+  onAttach,
+  capturing,
+  onCaptureChange,
   onSend,
   onStop,
 }: {
@@ -62,6 +65,9 @@ export function PillComposer({
   onClearHandoff: () => void;
   onNotify: (msg: string) => void;
   onDraft: (draft: ComposerDraft) => void;
+  onAttach: (item: StudioAttachmentMeta) => void;
+  capturing: boolean;
+  onCaptureChange: (pending: boolean) => void;
   onSend: () => void;
   onStop: () => void;
 }) {
@@ -71,7 +77,6 @@ export function PillComposer({
   const popId = useId();
   const [mentionOpen, setMentionOpen] = useState(false);
   const [cursor, setCursor] = useState(0);
-  const [capturing, setCapturing] = useState(false);
 
   const isGroup = conversation.kind === "group";
   const members = conversation.member_bot_ids
@@ -87,7 +92,7 @@ export function PillComposer({
     (bot) => !query || bot.name.toLowerCase().includes(query) || bot.role_title.toLowerCase().includes(query),
   );
 
-  const canSend = !locked && Boolean(draft.text.trim() || draft.attachments.length) && !busy && !activeRun;
+  const canSend = !locked && !capturing && Boolean(draft.text.trim() || draft.attachments.length) && !busy && !activeRun;
   const placeholder = locked
     ? `授权后即可给 ${friend?.name ?? conversation.name} 发消息`
     : isGroup
@@ -175,32 +180,32 @@ export function PillComposer({
       content_type: uploaded.content_type,
       url: uploaded.url,
     };
-    onDraft({ ...draft, attachments: [...draft.attachments, meta] });
+    onAttach(meta);
     input.current?.focus();
   }
 
   async function handlePickedFiles(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || locked || capturing) return;
-    setCapturing(true);
+    if (!file || locked || busy || capturing) return;
+    onCaptureChange(true);
     try {
       await uploadAndAttachImage(file, file.name || "图片.png", "image");
       onNotify("已上传图片，发送即可让模型识图分析");
     } catch {
       onNotify("仅支持 4MB 以内的 PNG / JPEG / WebP 图片");
     } finally {
-      setCapturing(false);
+      onCaptureChange(false);
     }
   }
 
   async function handlePaste(event: ClipboardEvent<HTMLTextAreaElement>) {
-    if (locked || capturing) return;
+    if (locked || busy || capturing) return;
     const item = Array.from(event.clipboardData?.items ?? []).find((entry) => entry.type.startsWith("image/"));
     const file = item?.getAsFile();
     if (!file) return;
     event.preventDefault();
-    setCapturing(true);
+    onCaptureChange(true);
     try {
       const stamp = new Date().toTimeString().slice(0, 5).replace(":", "");
       await uploadAndAttachImage(file, file.name || `粘贴截图-${stamp}.png`, "screenshot");
@@ -208,13 +213,13 @@ export function PillComposer({
     } catch {
       onNotify("剪贴板图片上传失败（仅支持 4MB 内 PNG/JPEG/WebP）");
     } finally {
-      setCapturing(false);
+      onCaptureChange(false);
     }
   }
 
   async function captureInstantScreen() {
-    if (capturing || locked) return;
-    setCapturing(true);
+    if (capturing || busy || locked) return;
+    onCaptureChange(true);
     const stamp = new Date().toTimeString().slice(0, 5).replace(":", "");
     const fallbackMeta: StudioAttachmentMeta = {
       name: `即时截屏-${stamp}.png`,
@@ -232,7 +237,7 @@ export function PillComposer({
             await uploadAndAttachImage(captured.blob, `即时截屏-${stamp}${captured.dims}.${ext}`, "screenshot");
             onNotify("已截取真实画面并上传，直接发送即可识图分析");
           } else {
-            onDraft({ ...draft, attachments: [...draft.attachments, fallbackMeta] });
+            onAttach(fallbackMeta);
             onNotify("已附带画面标记，直接发送即可分析");
             input.current?.focus();
           }
@@ -241,7 +246,7 @@ export function PillComposer({
         }
         return;
       }
-      onDraft({ ...draft, attachments: [...draft.attachments, fallbackMeta] });
+      onAttach(fallbackMeta);
       onNotify("当前环境不支持屏幕共享，已附带画面标记");
       input.current?.focus();
     } catch (err) {
@@ -249,11 +254,11 @@ export function PillComposer({
       if (name === "NotAllowedError" || name === "AbortError") {
         onNotify("未授予截屏权限，已取消");
       } else {
-        onDraft({ ...draft, attachments: [...draft.attachments, fallbackMeta] });
+        onAttach(fallbackMeta);
         onNotify("截屏编码未完成，已附带画面标记");
       }
     } finally {
-      setCapturing(false);
+      onCaptureChange(false);
     }
   }
 
@@ -447,7 +452,7 @@ export function PillComposer({
                   style={{ color: "var(--st-muted)" }}
                   title="上传图片"
                   aria-label="上传图片"
-                  disabled={capturing}
+                  disabled={capturing || busy}
                   onClick={() => filePicker.current?.click()}
                 >
                   <ImagePlus size={17} />
@@ -461,7 +466,7 @@ export function PillComposer({
                   }}
                   title="即时截屏分析"
                   aria-label="即时截屏"
-                  disabled={capturing}
+                  disabled={capturing || busy}
                   onClick={() => void captureInstantScreen()}
                 >
                   <Camera size={17} />
