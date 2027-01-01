@@ -4,7 +4,7 @@ Choose one small task you actually need to do, using non-sensitive material. Sel
 
 With no configured provider, complete the project/persistence steps and report chat as **not tested**. For the full path, use your own configured OpenAI, Anthropic, or explicitly enabled local Ollama service. Native Grok (xAI) support is available on current main, not in the tagged v0.4.0 release. Do not substitute a mocked response for real inference. No API commands are needed for ordinary project or chat operations.
 
-Paste the following into [Early tester feedback](https://github.com/sui-ni2/personal-ai-os/issues/new?template=early_tester.yml) or [Issue #55](https://github.com/sui-ni2/personal-ai-os/issues/55). Failed and partial attempts are useful; stop at a blocker and describe it.
+For first-run setup, no-key testing, or an install-only blocker, report the following in [Issue #7](https://github.com/sui-ni2/personal-ai-os/issues/7) or the [Early tester feedback](https://github.com/sui-ni2/personal-ai-os/issues/new?template=early_tester.yml) form. If you actually tried Personal AI OS for a real workflow, including unsuccessful or partial use, [Issue #55](https://github.com/sui-ni2/personal-ai-os/issues/55) is the real-world-use feedback channel. Post the report once in the appropriate place. Failed and partial attempts are useful; stop at a blocker and describe it.
 
 ```text
 Tester relationship: independent user / contributor / maintainer
