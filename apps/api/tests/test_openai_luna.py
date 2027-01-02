@@ -1,11 +1,13 @@
 """Native Chat Completions wire contracts. Synthetic transport only."""
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 
+from personal_ai_os.config import Settings
 from personal_ai_os.main import create_app
 from personal_ai_os_core import Message, MessageRole
 from personal_ai_os_providers import CompatibleAdapter, OllamaAdapter, OpenAIAdapter, ProviderError, ProviderTool
@@ -90,6 +92,16 @@ async def test_luna_preserves_faults(scenario, code):
             _ = [part async for part in service.stream(HISTORY, LUNA)]
     assert exc.value.code == code
     assert count == 1
+
+
+def test_compose_forwards_openai_model_list_with_application_default(tmp_path):
+    root = Path(__file__).resolve().parents[3]
+    with patch.dict("os.environ", {"PERSONAL_AI_OS_DATA_DIR": str(tmp_path)}, clear=True):
+        default = ",".join(Settings.from_env().openai_models)
+    # A missing variable uses the application default; an explicitly empty
+    # list is preserved, just as Settings.from_env does outside Docker.
+    expected = f'PERSONAL_AI_OS_OPENAI_MODELS: "${{PERSONAL_AI_OS_OPENAI_MODELS-{default}}}"'
+    assert expected in (root / "compose.yaml").read_text(encoding="utf-8")
 
 
 def test_saved_explicit_openai_model_not_migrated(tmp_path):
